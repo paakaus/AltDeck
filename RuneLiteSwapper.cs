@@ -44,7 +44,113 @@ namespace RuneLiteSwapper
     static class AppInfo
     {
         public const string Name = "RuneLite Account Swapper";
-        public const string Version = "1.0.5";
+        public const string Version = "1.0.6";
+    }
+
+    // ------------------------------------------------------------------ updates (GitHub releases)
+
+    // The only network access in the app: one quiet check when it opens, and when the user clicks
+    // "Check for updates". It sends nothing but a User-Agent naming the app and its version.
+    static class Updater
+    {
+        public const string Repo = "paakaus/RuneLite-Credential-Swapper";
+        public const string TempPrefix = "RuneLiteSwapper-update-";
+        public static string ReleasesPage { get { return "https://github.com/" + Repo + "/releases/latest"; } }
+
+        public class Release { public Version Version; public string Tag, PageUrl, ZipUrl, Sha256; }
+
+        // 1.0.5 and 1.0.5.0 compare as equal
+        public static Version Norm(Version v) { return new Version(v.Major, v.Minor, Math.Max(0, v.Build)); }
+
+        static System.Net.WebClient Client()
+        {
+            System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
+            var w = new System.Net.WebClient();
+            w.Headers[System.Net.HttpRequestHeader.UserAgent] = "RuneLiteAccountSwapper/" + AppInfo.Version;
+            return w;
+        }
+
+        // Returns null when the repo has no published release yet.
+        public static async Task<Release> Latest()
+        {
+            string json;
+            using (var w = Client())
+            {
+                w.Headers[System.Net.HttpRequestHeader.Accept] = "application/vnd.github+json";
+                try { json = await w.DownloadStringTaskAsync(new Uri("https://api.github.com/repos/" + Repo + "/releases/latest")); }
+                catch (System.Net.WebException ex)
+                {
+                    var resp = ex.Response as System.Net.HttpWebResponse;
+                    if (resp != null && resp.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+                    throw new Exception("couldn't reach GitHub (" + ex.Message + ")");
+                }
+            }
+            var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+            var r = new Release();
+            r.Tag = Convert.ToString(d["tag_name"]);
+            Version v;
+            if (!Version.TryParse(r.Tag.TrimStart('v', 'V'), out v)) throw new Exception("the latest release tag \"" + r.Tag + "\" isn't a version number");
+            r.Version = Norm(v);
+            object o;
+            var page = d.TryGetValue("html_url", out o) ? Convert.ToString(o) : null;
+            r.PageUrl = page != null && page.StartsWith("https://github.com/" + Repo + "/", StringComparison.OrdinalIgnoreCase) ? page : ReleasesPage;
+            var body = d.TryGetValue("body", out o) && o != null ? Convert.ToString(o) : "";
+            var m = System.Text.RegularExpressions.Regex.Match(body, @"\b[0-9A-Fa-f]{64}\b");
+            if (m.Success) r.Sha256 = m.Value.ToUpperInvariant();
+            if (d.TryGetValue("assets", out o) && o is IEnumerable)
+                foreach (var item in (IEnumerable)o)
+                {
+                    var a = item as Dictionary<string, object>;
+                    if (a == null) continue;
+                    var name = Convert.ToString(a["name"]);
+                    if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || name.EndsWith("-source.zip", StringComparison.OrdinalIgnoreCase)) continue;
+                    var url = Convert.ToString(a["browser_download_url"]);
+                    if (!url.StartsWith("https://github.com/" + Repo + "/releases/download/", StringComparison.OrdinalIgnoreCase)) continue;
+                    r.ZipUrl = url;
+                    break;
+                }
+            return r;
+        }
+
+        // Downloads the release zip and returns the path of its exe, only once the exe matches the SHA-256 in the
+        // release notes and reports the release's version. Nothing else from the zip is used.
+        public static async Task<string> Download(Release r)
+        {
+            if (r.ZipUrl == null) throw new Exception("the release has no zip attached");
+            if (r.Sha256 == null) throw new Exception("the release notes have no SHA-256 checksum, so the download can't be verified");
+            var dir = Path.Combine(Path.GetTempPath(), TempPrefix + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            var zip = Path.Combine(dir, "update.zip");
+            using (var w = Client()) await w.DownloadFileTaskAsync(new Uri(r.ZipUrl), zip);
+            var exe = Path.Combine(dir, "RuneLiteSwapper.exe");
+            using (var z = System.IO.Compression.ZipFile.OpenRead(zip))
+            {
+                var e = z.Entries.FirstOrDefault(x => string.Equals(x.FullName, "RuneLiteSwapper.exe", StringComparison.OrdinalIgnoreCase));
+                if (e == null) throw new Exception("the release zip doesn't contain RuneLiteSwapper.exe");
+                System.IO.Compression.ZipFileExtensions.ExtractToFile(e, exe);
+            }
+            string hash;
+            using (var s = File.OpenRead(exe))
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+                hash = BitConverter.ToString(sha.ComputeHash(s)).Replace("-", "");
+            if (hash != r.Sha256) throw new Exception("the download doesn't match the SHA-256 in the release notes, so it wasn't installed");
+            var fv = FileVersionInfo.GetVersionInfo(exe).ProductVersion;
+            Version got;
+            if (fv == null || !Version.TryParse(fv, out got) || Norm(got) != r.Version)
+                throw new Exception("the downloaded app reports version " + fv + " instead of " + r.Version);
+            return exe;
+        }
+
+        // Removes downloaded updates from earlier runs.
+        public static void CleanupTemp()
+        {
+            try
+            {
+                foreach (var d in Directory.GetDirectories(Path.GetTempPath(), TempPrefix + "*"))
+                    try { if (DateTime.Now - Directory.GetCreationTime(d) > TimeSpan.FromMinutes(10)) Directory.Delete(d, true); } catch { }
+            }
+            catch { }
+        }
     }
 
     // ------------------------------------------------------------------ paths
@@ -912,6 +1018,13 @@ namespace RuneLiteSwapper
             Ui.Find<Button>(win, "SaveBtn").Click += delegate { SaveCurrent(); };
             Ui.Find<Button>(win, "FolderBtn").Click += delegate { Process.Start("explorer.exe", "\"" + Paths.Store + "\""); };
             Ui.Find<Button>(win, "RefreshBtn").Click += delegate { Reload(); Toast("Refreshed"); };
+            updateBtn = Ui.Find<Button>(win, "UpdateBtn");
+            updateBtn.Click += delegate { CheckForUpdates(); };
+            Updater.CleanupTemp();
+            // One quiet check a few seconds after opening: the icon turns green if there's a newer release.
+            var updateTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+            updateTimer.Tick += delegate { updateTimer.Stop(); CheckQuietly(); };
+            updateTimer.Start();
             Ui.Find<Button>(win, "SelectAllBtn").Click += delegate { list.SelectAll(); };
             Ui.Find<Button>(win, "ClearBtn").Click += delegate { list.UnselectAll(); };
             Ui.Find<Button>(win, "CancelBtn").Click += delegate { if (cts != null) cts.Cancel(); };
@@ -1038,6 +1151,70 @@ namespace RuneLiteSwapper
         }
 
         // ---------------- install / update
+
+        Button updateBtn;
+        bool checkingUpdate;
+
+        async void CheckForUpdates()
+        {
+            if (checkingUpdate) return;
+            if (busy) { Toast("Wait for the launch to finish first", true); return; }
+            checkingUpdate = true;
+            updateBtn.IsEnabled = false;
+            Toast("Checking for updates…");
+            try
+            {
+                var r = await Updater.Latest();
+                ShowUpdateState(r);
+                if (r == null) { Toast("No releases have been published yet"); return; }
+                if (r.Version <= Updater.Norm(Version.Parse(AppInfo.Version))) { Toast("You're up to date (v" + AppInfo.Version + ")"); return; }
+
+                string _;
+                int c = Dialogs.Show(win, "Update to v" + r.Version + "?",
+                    "You have v" + AppInfo.Version + ". The update is downloaded from GitHub and checked against the SHA-256 in its release notes " +
+                    "before anything is replaced. Your accounts and settings are kept, and the app restarts." +
+                    (Installer.IsRunningInstalledCopy ? "" : "\n\nThis copy isn't installed, so the update is installed to your user folder and opened from there."),
+                    "Update", "View release", false, null, out _);
+                if (c == 2) { Process.Start(r.PageUrl); return; }
+                if (c != 1) return;
+                if (busy) { Toast("Wait for the launch to finish first", true); return; }
+
+                Toast("Downloading v" + r.Version + "…");
+                var exe = await Updater.Download(r);
+                // The verified new exe installs itself once this process has exited, then reopens the app.
+                // --no-desktop: an update never adds or re-points a Desktop shortcut; existing ones keep working.
+                var args = "--install --no-desktop --relaunch --wait " + Process.GetCurrentProcess().Id;
+                Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false });
+                Application.Current.Shutdown();
+            }
+            catch (Exception ex) { Toast("Update failed: " + ex.Message, true); }
+            finally { checkingUpdate = false; updateBtn.IsEnabled = true; }
+        }
+
+        // Background check: no messages, and a failure (offline, GitHub down) just leaves the icon as it was.
+        async void CheckQuietly()
+        {
+            if (checkingUpdate) return;
+            try { ShowUpdateState(await Updater.Latest()); } catch { }
+        }
+
+        // Green icon with the new version in its tooltip when a newer release exists; normal otherwise.
+        void ShowUpdateState(Updater.Release r)
+        {
+            bool newer = r != null && r.Version > Updater.Norm(Version.Parse(AppInfo.Version));
+            if (newer)
+            {
+                updateBtn.Foreground = (Brush)win.FindResource("Success");
+                updateBtn.ToolTip = "Update available: v" + r.Version + " (you have v" + AppInfo.Version + "). Click to install.";
+                System.Windows.Automation.AutomationProperties.SetName(updateBtn, "Update available");
+            }
+            else
+            {
+                updateBtn.ClearValue(Control.ForegroundProperty);
+                updateBtn.ToolTip = "Check for updates";
+                System.Windows.Automation.AutomationProperties.SetName(updateBtn, "Check for updates");
+            }
+        }
 
         void OfferInstall(object sender, EventArgs e)
         {
@@ -2250,10 +2427,27 @@ namespace RuneLiteSwapper
         [STAThread]
         static void Main(string[] args)
         {
-            // Command line: --uninstall [--quiet], --install [--no-desktop]  (used by Settings > Apps / scripts)
+            // Command line: --uninstall [--quiet], --install [--no-desktop] [--relaunch] [--wait <pid>]
+            // (used by Settings > Apps, scripts, and the updater, which waits for the old copy to exit first)
             var a = new HashSet<string>(args, StringComparer.OrdinalIgnoreCase);
             if (a.Contains("--uninstall")) { Installer.Uninstall(a.Contains("--quiet")); return; }
-            if (a.Contains("--install")) { Installer.Install(!a.Contains("--no-desktop")); return; }
+            if (a.Contains("--install"))
+            {
+                try
+                {
+                    int w = Array.FindIndex(args, x => string.Equals(x, "--wait", StringComparison.OrdinalIgnoreCase));
+                    int pid;
+                    if (w >= 0 && w + 1 < args.Length && int.TryParse(args[w + 1], out pid))
+                        try { Process.GetProcessById(pid).WaitForExit(15000); } catch { }
+                    Installer.Install(!a.Contains("--no-desktop"));
+                    if (a.Contains("--relaunch")) Process.Start(new ProcessStartInfo(Installer.InstalledExe) { UseShellExecute = false, WorkingDirectory = Installer.InstallDir });
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show("The update couldn't be installed: " + ex.Message, AppInfo.Name, MessageBoxButton.OK, MessageBoxImage.Error);
+                }
+                return;
+            }
 
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
             app.DispatcherUnhandledException += (s, e) =>

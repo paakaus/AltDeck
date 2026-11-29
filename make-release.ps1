@@ -26,6 +26,18 @@ Compress-Archive -Path RuneLiteSwapper.cs, Styles.xaml, MainWindow.xaml, Dialog.
 
 $hash = (Get-FileHash .\RuneLiteSwapper.exe -Algorithm SHA256).Hash
 Set-Content (Join-Path $dist "$name.sha256.txt") "$hash  RuneLiteSwapper.exe"
+
+# Paste into the GitHub release. The in-app updater refuses a release whose notes lack this SHA-256.
+Set-Content (Join-Path $dist "$name-release-notes.md") @"
+RuneLite Account Swapper $version
+
+Download $name.zip, unzip it and run RuneLiteSwapper.exe.
+Windows may warn that it's unrecognised because the app isn't code-signed: click More info > Run anyway.
+Already installed? Use the Check for updates button (download arrow) in the app.
+
+SHA-256 of RuneLiteSwapper.exe:
+$hash
+"@
 Remove-Item $stage -Recurse -Force
 
 "Release $version"

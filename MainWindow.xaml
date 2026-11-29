@@ -39,6 +39,7 @@
                 </Button>
                 <Button x:Name="FolderBtn" AutomationProperties.Name="Open accounts folder" Style="{StaticResource IconButton}" Width="30" Height="30" FontSize="13" Content="&#xED25;" Margin="4,0,0,0" ToolTip="Open accounts folder"/>
                 <Button x:Name="RefreshBtn" AutomationProperties.Name="Refresh" Style="{StaticResource IconButton}" Width="30" Height="30" FontSize="13" Content="&#xE72C;" ToolTip="Refresh"/>
+                <Button x:Name="UpdateBtn" AutomationProperties.Name="Check for updates" Style="{StaticResource IconButton}" Width="30" Height="30" FontSize="13" Content="&#xE896;" ToolTip="Check for updates"/>
             </StackPanel>
         </Grid>
 

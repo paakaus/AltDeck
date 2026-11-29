@@ -43,6 +43,11 @@ Everyday use
 - Select several accounts and press "Edit N" to change them all at once.
 - "Defaults" applies to every account unless the account overrides it.
 - A green "Running" badge shows which accounts have a client open.
+- The download-arrow button checks GitHub for a newer version. If there is one, it is
+  downloaded, checked against the SHA-256 in the release notes, installed and reopened.
+  Your accounts and settings are kept. The app also checks once when it opens and turns
+  the arrow green if an update is available. These checks are the only times it goes
+  online, and they send nothing but the app's name and version.
 - Changed a password? Turn on Capture and play that character once from the Jagex
   Launcher: the saved login is replaced automatically. The old one is kept; right-click
   the account > "Restore previous login" to swap back.
