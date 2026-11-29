@@ -1,0 +1,65 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="460" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner" Background="#17171A" Foreground="#F4F4F5"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
+    <Window.Resources>{{STYLES}}</Window.Resources>
+    <StackPanel Margin="24,20,24,20">
+        <TextBlock x:Name="Heading" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
+        <TextBlock x:Name="Sub" Foreground="{StaticResource Muted}" FontSize="12.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
+
+        <StackPanel x:Name="NamePanel" Visibility="Collapsed">
+            <TextBlock Text="Name" Style="{StaticResource FieldLabel}"/>
+            <TextBox x:Name="NameBox" MaxLength="60"/>
+            <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8"
+                    Padding="12,10" Margin="0,14,0,0">
+                <CheckBox x:Name="SecureBox" Style="{StaticResource Switch}">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="&#xE72E;" FontFamily="{StaticResource Icons}" FontSize="12" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,1,6,0"/>
+                            <TextBlock Text="Extra secure" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
+                        </StackPanel>
+                        <TextBlock Text="Ask for Windows Hello (PIN, fingerprint or face) before launching, editing, renaming, deleting or showing this account."
+                                   FontSize="11.5" Foreground="{StaticResource Muted2}" TextWrapping="Wrap" MaxWidth="330" Margin="0,3,0,0"/>
+                    </StackPanel>
+                </CheckBox>
+            </Border>
+        </StackPanel>
+
+        <TextBlock Text="RuneLite profile" Style="{StaticResource FieldLabel}"/>
+        <ComboBox x:Name="Profile"/>
+        <TextBlock Text="Passed as --profile. Each client can load a different profile." Style="{StaticResource Hint}"/>
+
+        <TextBlock Text="Default world" Style="{StaticResource FieldLabel}"/>
+        <Grid>
+            <TextBox x:Name="World" MaxLength="4"/>
+            <TextBlock x:Name="WorldHint" Foreground="{StaticResource Muted2}" Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+        </Grid>
+        <TextBlock Text="Written to the profile's Default World plugin right before launch. Leave blank to keep the profile's own setting."
+                   Style="{StaticResource Hint}"/>
+
+        <TextBlock Text="Client scale" Style="{StaticResource FieldLabel}"/>
+        <Border Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="8" Padding="3" HorizontalAlignment="Left">
+            <StackPanel x:Name="ScaleRow" Orientation="Horizontal"/>
+        </Border>
+        <TextBlock Text="Passed as --scale. 'System' uses your Windows display scaling." Style="{StaticResource Hint}"/>
+
+        <TextBlock Text="Extra arguments" Style="{StaticResource FieldLabel}"/>
+        <Grid>
+            <TextBox x:Name="Extra"/>
+            <TextBlock x:Name="ExtraHint" Text="e.g. --safe-mode --disable-telemetry" Foreground="{StaticResource Muted2}"
+                       Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+        </Grid>
+        <TextBlock x:Name="ExtraNote" Style="{StaticResource Hint}"
+                   Text="Also supported: --developer-mode, --debug, --noupdate, --hw-accel=OFF, --launch-mode=FORK"/>
+
+        <TextBlock x:Name="ErrorText" Foreground="{StaticResource Danger}" FontSize="12.5" Margin="0,14,0,0" Visibility="Collapsed" TextWrapping="Wrap"/>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,22,0,0">
+            <Button x:Name="ResetBtn" Style="{StaticResource GhostButton}" Content="Reset" Margin="0,0,8,0"/>
+            <Button x:Name="Cancel" Style="{StaticResource GhostButton}" Content="Cancel" IsCancel="True" Margin="0,0,8,0"/>
+            <Button x:Name="SaveBtn" Style="{StaticResource PrimaryButton}" Content="Save" IsDefault="True" Padding="20,8"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

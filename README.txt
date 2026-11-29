@@ -1,0 +1,77 @@
+RuneLite Account Swapper
+========================
+
+Keep several RuneLite (Jagex account) logins saved, and launch one or many of them
+with a click, each with its own profile, default world and client scale.
+
+Requirements
+------------
+- Windows 10 or 11 (uses .NET Framework 4.8, which Windows already includes)
+- RuneLite installed in the normal place (%LOCALAPPDATA%\RuneLite)
+
+
+Install
+-------
+1. Unzip and run RuneLiteSwapper.exe.
+2. Windows may say "Windows protected your PC" because the app isn't code-signed.
+   Click "More info" > "Run anyway".
+3. Choose "Install". The app copies itself to your user folder (no admin needed),
+   adds Start Menu and Desktop shortcuts, and appears in Settings > Apps.
+   Choose "Just run" if you'd rather keep it portable.
+
+Uninstall: Settings > Apps > RuneLite Account Swapper > Uninstall. You'll be asked
+whether to also delete your saved accounts and settings.
+
+
+Saving your accounts (first time)
+---------------------------------
+1. In the swapper, turn on "Capture mode".
+2. Open the Jagex Launcher, pick a character, choose RuneLite and press Play.
+   Wait for RuneLite to finish loading, then close it.
+3. In the swapper, click "Save current" and give the account a name.
+4. Repeat for each character. Turn Capture mode off when you're done.
+
+
+Everyday use
+------------
+- Click accounts to select them (the number shows launch order), then "Launch".
+  Each client is started only after the previous one has loaded, and the swapper
+  checks each window opened on the right character.
+- Drag the handle on the left of a row to reorder. Alt+Up/Down also works.
+- The gear on a row: rename, RuneLite profile, default world, client scale, extra
+  arguments, and "Extra secure".
+- Select several accounts and press "Edit N" to change them all at once.
+- "Defaults" applies to every account unless the account overrides it.
+- A green "Running" badge shows which accounts have a client open.
+- Changed a password? Turn on Capture and play that character once from the Jagex
+  Launcher: the saved login is replaced automatically. The old one is kept; right-click
+  the account > "Restore previous login" to swap back.
+
+
+Security
+--------
+- "Encrypt" (off by default) encrypts saved accounts with Windows (DPAPI) so they
+  only open under your Windows account on this PC. Moving to a new PC then means
+  saving them again. Turning it off converts the files back to plain text.
+- "Extra secure" accounts ask for Windows Hello (PIN, fingerprint or face)
+  before they can be launched, edited, renamed, deleted or shown in Explorer.
+  Turning it on also turns on Encrypt. If Windows Hello isn't available, you're
+  asked to set a backup passphrase at that moment; it can't be created later.
+  Extra secure stops use through this app. It can't stop malware or someone who
+  is already signed in to your Windows account.
+- "Clear after launch" removes RuneLite's plain-text credentials.properties as
+  soon as the client has read it.
+- A saved login works like a password. NEVER share credential files, and never
+  paste their contents anywhere. Share only this app.
+- If you think a login leaked, use "End sessions" on your Jagex account page;
+  that invalidates every saved copy. Then save the account again.
+
+
+Files
+-----
+Saved accounts : %USERPROFILE%\.runelite\accounts\
+App settings   : %LOCALAPPDATA%\RuneLiteSwapper\settings.json
+Installed app  : %LOCALAPPDATA%\Programs\RuneLite Account Swapper\
+
+
+This is an unofficial tool. It is not affiliated with RuneLite or Jagex.

@@ -1,0 +1,12 @@
+# Build output and release packages (attach releases on GitHub instead)
+RuneLiteSwapper.exe
+dist/
+
+# Never commit logins or app data
+*.properties
+*.properties.prev
+credentials*
+settings.json*
+*.rlswap
+*.damaged
+*.broken

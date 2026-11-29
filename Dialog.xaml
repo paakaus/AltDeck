@@ -1,0 +1,21 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Width="420" SizeToContent="Height" ResizeMode="NoResize" ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner" Background="#17171A" Foreground="#F4F4F5"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
+    <Window.Resources>{{STYLES}}</Window.Resources>
+    <StackPanel Margin="24,20,24,20">
+        <TextBlock x:Name="Heading" FontSize="16" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextWrapping="Wrap"/>
+        <TextBlock x:Name="Message" TextWrapping="Wrap" Foreground="{StaticResource Muted}" FontSize="12.5" Margin="0,8,0,0" LineHeight="18"/>
+        <TextBox x:Name="Input" Margin="0,16,0,0" Visibility="Collapsed"/>
+        <PasswordBox x:Name="Secret" Margin="0,16,0,0" Visibility="Collapsed"/>
+        <PasswordBox x:Name="Secret2" Margin="0,8,0,0" Visibility="Collapsed"/>
+        <TextBlock x:Name="DlgError" Foreground="{StaticResource Danger}" FontSize="12" Margin="0,8,0,0" Visibility="Collapsed" TextWrapping="Wrap"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,22,0,0">
+            <Button x:Name="Cancel" Style="{StaticResource GhostButton}" Content="Cancel" IsCancel="True" Margin="0,0,8,0"/>
+            <Button x:Name="Alt" Style="{StaticResource BaseButton}" Visibility="Collapsed" Margin="0,0,8,0"/>
+            <Button x:Name="Primary" Style="{StaticResource PrimaryButton}" IsDefault="True" Padding="18,8"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

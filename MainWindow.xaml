@@ -1,0 +1,231 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="RuneLite Account Swapper" Width="520" SizeToContent="Height" MinWidth="420"
+        Background="#17171A" Foreground="#F4F4F5" WindowStartupLocation="CenterScreen"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display">
+    <Window.Resources>{{STYLES}}</Window.Resources>
+
+    <Grid Margin="16,12,16,14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>  <!-- header -->
+            <RowDefinition Height="Auto"/>  <!-- search + selection -->
+            <RowDefinition Height="*"/>     <!-- list (fits content until capped, then scrolls) -->
+            <RowDefinition Height="Auto"/>  <!-- settings card -->
+            <RowDefinition Height="Auto"/>  <!-- progress -->
+            <RowDefinition Height="Auto"/>  <!-- footer -->
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Grid Grid.Row="0" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center">
+                <TextBlock Text="Accounts" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
+                <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                    <Ellipse x:Name="ActiveDot" Width="6" Height="6" Fill="{StaticResource Success}" VerticalAlignment="Center" Margin="0,1,6,0"/>
+                    <TextBlock x:Name="ActiveText" FontSize="11.5" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
+                </StackPanel>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <Button x:Name="SaveBtn" AutomationProperties.Name="Save current" Style="{StaticResource BaseButton}" Padding="10,5" FontSize="12.5"
+                        ToolTip="Save the active credentials.properties as an account">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE710;" FontFamily="{StaticResource Icons}" FontSize="11" VerticalAlignment="Center" Margin="0,1,7,0"/>
+                        <TextBlock Text="Save current"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="FolderBtn" AutomationProperties.Name="Open accounts folder" Style="{StaticResource IconButton}" Width="30" Height="30" FontSize="13" Content="&#xED25;" Margin="4,0,0,0" ToolTip="Open accounts folder"/>
+                <Button x:Name="RefreshBtn" AutomationProperties.Name="Refresh" Style="{StaticResource IconButton}" Width="30" Height="30" FontSize="13" Content="&#xE72C;" ToolTip="Refresh"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- Search + selection bar -->
+        <Grid Grid.Row="1" Margin="0,0,0,8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Grid>
+                <TextBox x:Name="Search" Padding="28,5,8,5" FontSize="12.5"/>
+                <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="11.5" Foreground="{StaticResource Muted2}"
+                           Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                <TextBlock x:Name="SearchHint" Text="Search" Foreground="{StaticResource Muted2}" FontSize="12.5"
+                           Margin="30,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+            </Grid>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0" VerticalAlignment="Center">
+                <TextBlock x:Name="SelText" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                <Button x:Name="SelectAllBtn" Style="{StaticResource GhostButton}" Content="All" Padding="7,4" FontSize="12" ToolTip="Select all"/>
+                <Button x:Name="ClearBtn" Style="{StaticResource GhostButton}" Content="None" Padding="7,4" FontSize="12" ToolTip="Clear selection"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- Account list -->
+        <Grid Grid.Row="2" MinHeight="84">
+            <ListBox x:Name="List" SelectionMode="Multiple" Background="Transparent" BorderThickness="0" Padding="0"
+                     ItemContainerStyle="{StaticResource AccountRow}" VerticalAlignment="Top"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.CanContentScroll="False"
+                     FocusVisualStyle="{x:Null}">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Height="22">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="18"/>
+                                <ColumnDefinition Width="26"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- drag handle (drag only starts here, so clicks still select) -->
+                            <Border x:Name="grip" Tag="grip" Background="Transparent" Cursor="SizeNS" Margin="-4,-5,0,-5"
+                                    ToolTip="Drag to reorder (or Alt+Up / Alt+Down)">
+                                <TextBlock Text="&#xE76F;" FontFamily="{StaticResource Icons}" FontSize="12" Foreground="{StaticResource Muted2}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.35" x:Name="gripGlyph" Margin="3,0,0,0"/>
+                            </Border>
+
+                            <!-- selection / launch order -->
+                            <Border x:Name="chk" Grid.Column="1" Width="17" Height="17" CornerRadius="9" BorderThickness="1.5"
+                                    BorderBrush="{StaticResource Muted2}" VerticalAlignment="Center" HorizontalAlignment="Left">
+                                <TextBlock Text="{Binding OrderText}" FontSize="9.5" FontWeight="Bold" Foreground="{StaticResource AccentText}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,1"/>
+                            </Border>
+
+                            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <TextBlock x:Name="lock" Text="&#xE72E;" FontFamily="{StaticResource Icons}" FontSize="11" Foreground="{StaticResource Accent}"
+                                           VerticalAlignment="Center" Margin="0,1,6,0" Visibility="Collapsed" ToolTip="Extra secure: needs Windows Hello to use"/>
+                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
+                                <TextBlock x:Name="disp" Text="{Binding DisplayHint}" Foreground="{StaticResource Muted2}" FontSize="12" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                                <Border x:Name="runPill" Visibility="Collapsed" Margin="7,0,0,0" Padding="6,0,6,1" CornerRadius="7"
+                                        Background="{StaticResource SuccessSoft}" VerticalAlignment="Center"
+                                        ToolTip="This account has an open RuneLite window">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse Width="5" Height="5" Fill="{StaticResource Success}" VerticalAlignment="Center" Margin="0,1,4,0"/>
+                                        <TextBlock Text="{Binding RunningText}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource Success}"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="pill" Visibility="Collapsed" Margin="6,0,0,0" Padding="5,0,5,1" CornerRadius="7"
+                                        BorderBrush="{StaticResource Line}" BorderThickness="1" VerticalAlignment="Center"
+                                        ToolTip="Currently in credentials.properties: what RuneLite logs into if you start it yourself">
+                                    <TextBlock Text="In file" FontSize="10" Foreground="{StaticResource Muted2}"/>
+                                </Border>
+                            </StackPanel>
+
+                            <TextBlock Grid.Column="3" Text="{Binding Summary}" FontSize="11.5" Foreground="{StaticResource Muted}"
+                                       TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="10,0,8,0"
+                                       ToolTip="{Binding Summary}"/>
+
+                            <TextBlock Grid.Column="4" Text="{Binding ModifiedText}" FontSize="11" Foreground="{StaticResource Muted2}"
+                                       VerticalAlignment="Center" Margin="0,0,2,0"/>
+
+                            <Button x:Name="gear" Grid.Column="5" Tag="options" AutomationProperties.Name="Launch options"
+                                    Style="{StaticResource IconButton}" Width="24" Height="22" FontSize="12"
+                                    Content="&#xE713;" Opacity="0.4" ToolTip="Launch options for this account"/>
+                        </Grid>
+                        <DataTemplate.Triggers>
+                            <DataTrigger Binding="{Binding DisplayHint}" Value="">
+                                <Setter TargetName="disp" Property="Visibility" Value="Collapsed"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                <Setter TargetName="pill" Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsSecure}" Value="True">
+                                <Setter TargetName="lock" Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsRunning}" Value="True">
+                                <Setter TargetName="runPill" Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                <Setter TargetName="chk" Property="Background" Value="{StaticResource Accent}"/>
+                                <Setter TargetName="chk" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                                <Setter TargetName="gear" Property="Opacity" Value="1"/>
+                                <Setter TargetName="gripGlyph" Property="Opacity" Value="1"/>
+                            </DataTrigger>
+                        </DataTemplate.Triggers>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+
+            <StackPanel x:Name="EmptyPanel" VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="340" Visibility="Collapsed" Margin="0,12">
+                <TextBlock x:Name="EmptyTitle" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Text}" HorizontalAlignment="Center" Margin="0,0,0,4"/>
+                <TextBlock x:Name="EmptyBody" TextWrapping="Wrap" TextAlignment="Center" Foreground="{StaticResource Muted}" FontSize="12"/>
+            </StackPanel>
+        </Grid>
+
+        <!-- Settings card -->
+        <Border Grid.Row="3" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}" BorderThickness="1"
+                CornerRadius="8" Padding="12,8" Margin="0,8,0,0">
+            <StackPanel>
+                <WrapPanel>
+                    <CheckBox x:Name="Capture" Style="{StaticResource Switch}" VerticalAlignment="Center" Margin="0,2,18,2"
+                              ToolTip="Capture mode: adds --insecure-write-credentials to RuneLite. While on, launching a character from the Jagex Launcher writes its session to credentials.properties so you can save it here.">
+                        <TextBlock Text="Capture" Foreground="{StaticResource Text}" FontSize="12.5"/>
+                    </CheckBox>
+                    <CheckBox x:Name="EncryptBox" Style="{StaticResource Switch}" VerticalAlignment="Center" Margin="0,2,18,2"
+                              ToolTip="Encrypt saved account files with Windows (DPAPI) so they only open under your Windows account on this PC. Turning it off converts them back to plain files.">
+                        <TextBlock Text="Encrypt" Foreground="{StaticResource Text}" FontSize="12.5"/>
+                    </CheckBox>
+                    <CheckBox x:Name="WipeBox" Style="{StaticResource Switch}" VerticalAlignment="Center" Margin="0,2,0,2"
+                              ToolTip="After a launched client opens on the right character, empty credentials.properties so the plain-text session isn't left on disk. Starting RuneLite outside the swapper then won't auto-login.">
+                        <TextBlock Text="Clear after launch" Foreground="{StaticResource Text}" FontSize="12.5"/>
+                    </CheckBox>
+                </WrapPanel>
+                <Border Height="1" Background="{StaticResource Line}" Margin="0,8"/>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Defaults" Foreground="{StaticResource Text}" FontSize="12.5" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="DefaultsText" Grid.Column="1" Foreground="{StaticResource Muted}" FontSize="11.5" Margin="10,0,8,0"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    <Button x:Name="DefaultsBtn" AutomationProperties.Name="Edit launch defaults" Grid.Column="2" Style="{StaticResource BaseButton}"
+                            Padding="9,3" FontSize="12" VerticalAlignment="Center" Content="Edit"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+
+        <!-- Launch progress -->
+        <Border x:Name="ProgressPanel" Grid.Row="4" Visibility="Collapsed" Background="{StaticResource Surface}"
+                BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="8" Padding="12,8" Margin="0,8,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock x:Name="ProgressText" FontWeight="SemiBold" FontSize="12.5" Foreground="{StaticResource Text}"/>
+                    <TextBlock x:Name="ProgressSub" Foreground="{StaticResource Muted}" FontSize="11.5" Margin="0,1,0,6"/>
+                    <ProgressBar x:Name="Progress" Style="{StaticResource ThinBar}" Maximum="1"/>
+                </StackPanel>
+                <Button x:Name="CancelBtn" Grid.Column="1" Style="{StaticResource GhostButton}" Content="Cancel" Margin="10,0,0,0" VerticalAlignment="Center"/>
+            </Grid>
+        </Border>
+
+        <!-- Footer -->
+        <Grid Grid.Row="5" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="StatusText" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
+            <Button x:Name="EditSelBtn" AutomationProperties.Name="Edit selected" Grid.Column="1" Style="{StaticResource BaseButton}"
+                    Padding="12,7" Margin="0,0,8,0" Visibility="Collapsed"
+                    ToolTip="Edit launch options for all selected accounts at once"/>
+            <Button x:Name="LaunchBtn" AutomationProperties.Name="Launch selected" Grid.Column="2" Style="{StaticResource PrimaryButton}" Padding="16,7">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="&#xE768;" FontFamily="{StaticResource Icons}" FontSize="11" VerticalAlignment="Center" Margin="0,1,8,0"/>
+                    <TextBlock x:Name="LaunchText" Text="Launch"/>
+                </StackPanel>
+            </Button>
+        </Grid>
+    </Grid>
+</Window>
