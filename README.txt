@@ -81,6 +81,7 @@ Security
 Files
 -----
 Saved accounts : %USERPROFILE%\.runelite\accounts\
+Previous logins: %USERPROFILE%\.runelite\accounts\previous\  (kept when Capture replaces one)
 App settings   : %LOCALAPPDATA%\RuneLiteSwapper\settings.json
 Installed app  : %LOCALAPPDATA%\Programs\RuneLite Account Swapper\
 

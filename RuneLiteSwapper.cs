@@ -44,7 +44,7 @@ namespace RuneLiteSwapper
     static class AppInfo
     {
         public const string Name = "RuneLite Account Swapper";
-        public const string Version = "1.0.8";
+        public const string Version = "1.0.9";
     }
 
     // ------------------------------------------------------------------ updates (GitHub releases)
@@ -171,7 +171,29 @@ namespace RuneLiteSwapper
         public const string Prefix = "credentials-";
         public const string Ext = ".properties";
         public const string PrevExt = ".prev";   // previous login, kept when Capture replaces a saved one
+        public static readonly string PrevDir = Path.Combine(Store, "previous");
         public const string CaptureArg = "--insecure-write-credentials";
+
+        // accounts\credentials-X.properties  ->  accounts\previous\credentials-X.properties.prev
+        public static string PrevOf(string accountPath) { return Path.Combine(PrevDir, Path.GetFileName(accountPath) + PrevExt); }
+
+        // Versions before 1.0.9 kept previous logins next to the accounts; move them into the previous folder.
+        public static void MovePrevFiles()
+        {
+            try
+            {
+                if (!Directory.Exists(Store)) return;
+                var old = Directory.GetFiles(Store, "*" + Ext + PrevExt);
+                if (old.Length == 0) return;
+                Directory.CreateDirectory(PrevDir);
+                foreach (var f in old)
+                {
+                    var dest = Path.Combine(PrevDir, Path.GetFileName(f));
+                    try { if (!File.Exists(dest)) File.Move(f, dest); } catch { }
+                }
+            }
+            catch { }
+        }
     }
 
     // ------------------------------------------------------------------ .properties helpers
@@ -992,7 +1014,8 @@ namespace RuneLiteSwapper
         public MainController()
         {
             Directory.CreateDirectory(Paths.Store);
-            Files.CleanupTemp(Paths.Store, Paths.RuneLiteDir, Paths.ProfilesDir, Paths.AppDir);
+            Paths.MovePrevFiles();
+            Files.CleanupTemp(Paths.Store, Paths.PrevDir, Paths.RuneLiteDir, Paths.ProfilesDir, Paths.AppDir);
             win = Ui.Load("MainWindow.xaml");
 
             list = Ui.Find<ListBox>(win, "List");
@@ -1156,7 +1179,7 @@ namespace RuneLiteSwapper
             int changed = 0, failed = 0;
             // includes previous logins (.prev), so turning encryption on never leaves a plain copy behind
             var files = Directory.Exists(Paths.Store)
-                ? Directory.GetFiles(Paths.Store, "*" + Paths.Ext).Concat(Directory.GetFiles(Paths.Store, "*" + Paths.Ext + Paths.PrevExt))
+                ? Directory.GetFiles(Paths.Store, "*" + Paths.Ext).Concat(Directory.Exists(Paths.PrevDir) ? Directory.GetFiles(Paths.PrevDir, "*" + Paths.Ext + Paths.PrevExt) : new string[0])
                 : new string[0];
             foreach (var p in files)
             {
@@ -1745,20 +1768,24 @@ namespace RuneLiteSwapper
         static void MoveAccountFile(string from, string to)
         {
             File.Move(from, to);
-            var prev = from + Paths.PrevExt;
-            if (File.Exists(prev)) { if (File.Exists(to + Paths.PrevExt)) File.Delete(to + Paths.PrevExt); File.Move(prev, to + Paths.PrevExt); }
+            string prev = Paths.PrevOf(from), prevTo = Paths.PrevOf(to);
+            if (File.Exists(prev) && !string.Equals(prev, prevTo, StringComparison.Ordinal))
+            {
+                if (File.Exists(prevTo) && !string.Equals(prev, prevTo, StringComparison.OrdinalIgnoreCase)) File.Delete(prevTo);
+                File.Move(prev, prevTo);
+            }
         }
 
         static void DeleteAccountFile(string path)
         {
             File.Delete(path);
-            if (File.Exists(path + Paths.PrevExt)) File.Delete(path + Paths.PrevExt);
+            if (File.Exists(Paths.PrevOf(path))) File.Delete(Paths.PrevOf(path));
         }
 
         // Swaps an account's login with the one Capture replaced.
         async void RestorePrevious(AccountVM a)
         {
-            var prev = a.Path + Paths.PrevExt;
+            var prev = Paths.PrevOf(a.Path);
             if (!File.Exists(prev)) { Dialogs.Info(win, "No previous login", "There's no earlier login kept for " + a.Name + ". One is kept each time Capture replaces it."); return; }
             if (!await Authorize(new[] { a }, "Restore")) return;
             if (!Dialogs.Confirm(win, "Restore previous login for \"" + a.Name + "\"?",
@@ -1821,7 +1848,9 @@ namespace RuneLiteSwapper
                     byte[] saved;
                     try { saved = Vault.Read(a.Path); } catch { continue; }
                     if (saved.SequenceEqual(activeBytes)) continue;
-                    Files.CopyAtomic(a.Path, a.Path + Paths.PrevExt);   // keep the old login in case the new one is bad
+                    Directory.CreateDirectory(Paths.PrevDir);
+                    Files.CopyAtomic(a.Path, Paths.PrevOf(a.Path));   // keep the old login in case the new one is bad
+                    File.SetLastWriteTime(Paths.PrevOf(a.Path), File.GetLastWriteTime(a.Path));   // keeps its own saved date
                     Vault.Store(a.Path, activeBytes, Encrypt);
                     updated.Add(a.Name);
                 }
