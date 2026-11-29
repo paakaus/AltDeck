@@ -119,8 +119,8 @@
                                        TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="10,0,8,0"
                                        ToolTip="{Binding Summary}"/>
 
-                            <TextBlock Grid.Column="4" Text="{Binding ModifiedText}" FontSize="11" Foreground="{StaticResource Muted2}"
-                                       VerticalAlignment="Center" Margin="0,0,2,0"/>
+                            <TextBlock x:Name="when" Grid.Column="4" Text="{Binding ModifiedText}" FontSize="11" Foreground="{StaticResource Muted2}"
+                                       VerticalAlignment="Center" Margin="0,0,2,0" ToolTip="{Binding ModifiedTip}"/>
 
                             <Button x:Name="gear" Grid.Column="5" Tag="options" AutomationProperties.Name="Launch options"
                                     Style="{StaticResource IconButton}" Width="24" Height="22" FontSize="12"
@@ -138,6 +138,9 @@
                             </DataTrigger>
                             <DataTrigger Binding="{Binding IsRunning}" Value="True">
                                 <Setter TargetName="runPill" Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsFresh}" Value="True">
+                                <Setter TargetName="when" Property="Foreground" Value="{StaticResource Success}"/>
                             </DataTrigger>
                             <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
                                 <Setter TargetName="chk" Property="Background" Value="{StaticResource Accent}"/>

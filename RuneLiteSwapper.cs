@@ -44,7 +44,7 @@ namespace RuneLiteSwapper
     static class AppInfo
     {
         public const string Name = "RuneLite Account Swapper";
-        public const string Version = "1.0.7";
+        public const string Version = "1.0.8";
     }
 
     // ------------------------------------------------------------------ updates (GitHub releases)
@@ -570,6 +570,8 @@ namespace RuneLiteSwapper
         public bool? EncryptSaved { get; set; }
         // User chose "Just run" on the install prompt; don't ask again.
         public bool InstallPromptDismissed { get; set; }
+        // When Capture mode was last turned on (local DateTime ticks; 0 = unknown). Logins saved since then count as done.
+        public long CaptureSince { get; set; }
         [ScriptIgnore] public bool Wipe { get { return WipeActive ?? true; } set { WipeActive = value; } }
         // The settings file exists but couldn't be read. Starting fresh would silently forget which accounts are
         // Extra secure, so instead every account is treated as Extra secure and nothing is saved over the file
@@ -680,6 +682,13 @@ namespace RuneLiteSwapper
             if (d.TotalDays < 30) return (int)d.TotalDays + "d ago";
             return t.ToString("d MMM yyyy");
         }
+
+        public static string When(DateTime t)
+        {
+            if (t.Date == DateTime.Today) return "Today " + t.ToString("t");
+            if (t.Date == DateTime.Today.AddDays(-1)) return "Yesterday " + t.ToString("t");
+            return t.Year == DateTime.Today.Year ? t.ToString("d MMM") : t.ToString("d MMM yyyy");
+        }
     }
 
     class SecureFlag { public bool Value; }
@@ -697,7 +706,20 @@ namespace RuneLiteSwapper
         public DateTime Modified { get; set; }
 
         public string Initial { get { return Name.Length > 0 ? Name.Substring(0, 1).ToUpperInvariant() : "?"; } }
-        public string ModifiedText { get { return Fmt.Ago(Modified); } }
+        // When this login was saved or last recaptured (the file's timestamp; encrypting/decrypting keeps it).
+        public string ModifiedText { get { return Fmt.When(Modified); } }
+        public string ModifiedTip { get { return "Login saved " + Modified.ToString("dddd d MMMM yyyy, ") + Modified.ToString("t"); } }
+        string shownWhen;
+        public void RefreshWhen()   // "Today" becomes "Yesterday" at midnight
+        {
+            var t = ModifiedText;
+            if (t == shownWhen) return;
+            shownWhen = t;
+            Notify("ModifiedText"); Notify("ModifiedTip");
+        }
+        // Saved since Capture mode was turned on (shown in green).
+        bool fresh;
+        public bool IsFresh { get { return fresh; } set { if (fresh != value) { fresh = value; Notify("IsFresh"); } } }
 
         public Brush AvatarBrush
         {
@@ -1384,15 +1406,23 @@ namespace RuneLiteSwapper
                     counts[n] = counts.TryGetValue(n, out c) ? c + 1 : 1;
                 }
             }
-            catch { return; }
+            catch { counts = null; }   // couldn't list windows: leave the Running badges as they are
             foreach (var a in items)
             {
                 int c;
-                a.RunningCount = !string.IsNullOrEmpty(a.DisplayName) && counts.TryGetValue(a.DisplayName, out c) ? c : 0;
+                if (counts != null) a.RunningCount = !string.IsNullOrEmpty(a.DisplayName) && counts.TryGetValue(a.DisplayName, out c) ? c : 0;
+                a.RefreshWhen();
             }
+            // While Capture is on, logins saved since it was turned on are "done": green date + a count,
+            // so it's clear how many accounts are left to play through. (Unknown start: since midnight.)
+            bool capturing = capture.IsChecked == true;
+            var since = settings.CaptureSince > 0 ? new DateTime(settings.CaptureSince) : DateTime.Today;
+            foreach (var a in items) a.IsFresh = capturing && a.Modified >= since;
             int total = items.Count(a => a.IsRunning);
+            int done = items.Count(a => a.IsFresh);
             if (selOrder.Count == 0)
-                selText.Text = (items.Count == 1 ? "1 account" : items.Count + " accounts") + (total > 0 ? "  ·  " + total + " running" : "");
+                selText.Text = (items.Count == 1 ? "1 account" : items.Count + " accounts") + (total > 0 ? "  ·  " + total + " running" : "")
+                    + (capturing && items.Count > 0 ? "  ·  " + done + " of " + items.Count + " captured since Capture on" : "");
         }
 
         string AccountSummary(AccountVM a)
@@ -1738,8 +1768,11 @@ namespace RuneLiteSwapper
             {
                 var cur = File.ReadAllBytes(a.Path);
                 var old = File.ReadAllBytes(prev);
+                DateTime curTime = File.GetLastWriteTime(a.Path), oldTime = File.GetLastWriteTime(prev);
                 Files.WriteAtomicBytes(a.Path, old);
                 Files.WriteAtomicBytes(prev, cur);
+                File.SetLastWriteTime(a.Path, oldTime);   // dates travel with the logins
+                File.SetLastWriteTime(prev, curTime);
                 Reload();
                 Toast("Restored the previous login for " + a.Name);
             }
@@ -2254,7 +2287,9 @@ namespace RuneLiteSwapper
                 s["clientArguments"] = args;
                 if (File.Exists(Paths.LauncherSettings)) File.Copy(Paths.LauncherSettings, Paths.LauncherSettings + ".bak", true);
                 File.WriteAllText(Paths.LauncherSettings, new JavaScriptSerializer().Serialize(s));
+                if (on) { settings.CaptureSince = DateTime.Now.Ticks; if (!settings.Damaged) Persist(); }
                 Toast("Capture mode " + (on ? "on" : "off"));
+                RefreshRunning();   // shows/hides the "captured since Capture on" count
             }
             catch (Exception ex)
             {

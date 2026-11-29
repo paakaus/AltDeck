@@ -32,6 +32,9 @@ Saving your accounts (first time)
    While Capture is on, the swapper confirms each login it picks up ("Captured" for a
    new character, "Recaptured" when a saved one is replaced), with a Windows
    notification if the swapper is in the background.
+   Each account shows when its login was saved. While Capture is on, accounts saved
+   since you turned it on are shown in green, with a count at the bottom
+   ("3 of 18 captured since Capture on"), so you can see which are left.
 4. Repeat for each character. Turn Capture mode off when you're done.
 
 
