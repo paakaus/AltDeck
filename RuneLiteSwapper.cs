@@ -44,7 +44,7 @@ namespace RuneLiteSwapper
     static class AppInfo
     {
         public const string Name = "RuneLite Account Swapper";
-        public const string Version = "1.0.6";
+        public const string Version = "1.0.7";
     }
 
     // ------------------------------------------------------------------ updates (GitHub releases)
@@ -960,6 +960,8 @@ namespace RuneLiteSwapper
         readonly List<FileSystemWatcher> watchers = new List<FileSystemWatcher>();
 
         bool suppressSel, loadingCapture, busy;
+        string lastActive;                              // fingerprint of credentials.properties last looked at by Capture
+        System.Windows.Forms.NotifyIcon tray;           // shown only briefly, to post a Windows notification
         CancellationTokenSource cts;
         AccountVM ctxItem;
 
@@ -1089,6 +1091,8 @@ namespace RuneLiteSwapper
             LoadCaptureMode();
             UpdateDefaultsText();
             Reload();
+            lastActive = ActiveStamp();   // only logins written after opening are announced
+            win.Closed += delegate { if (tray != null) { tray.Visible = false; tray.Dispose(); } };
             // With "Clear after launch" on, don't leave a plain-text session lying around from earlier:
             // if credentials.properties belongs to a saved account, sync it into the encrypted copy and remove it.
             // (An unsaved capture is left alone so it can still be saved.)
@@ -1759,16 +1763,27 @@ namespace RuneLiteSwapper
         // While Capture is on, a login written by the Jagex Launcher for a character that's already saved
         // replaces the saved copy, so a changed password or ended session is fixed just by playing once.
         // Our own launches are skipped (busy): they write the saved copy itself, so nothing would differ anyway.
+        // Each new login is announced once: in the status line, plus a Windows notification when the app is in the background.
         void UpdateFromCapture()
         {
-            if (busy || capture.IsChecked != true) return;
+            var stamp = ActiveStamp();
+            if (stamp == lastActive) return;   // credentials.properties unchanged (e.g. only the accounts folder changed)
+            lastActive = stamp;
+            if (busy || stamp == null || capture.IsChecked != true) return;
             try
             {
                 var active = Cred.TryActive();
                 if (active == null) return;
                 var activeBytes = File.ReadAllBytes(Paths.Active);
+                var name = active.DisplayName.Length > 0 ? active.DisplayName : "unnamed character";
+                var matches = items.Where(x => x.CharacterId == active.CharacterId).ToList();
+                if (matches.Count == 0)
+                {
+                    Captured("Captured " + name, "New login captured. Click Save current to keep it.");
+                    return;
+                }
                 var updated = new List<string>();
-                foreach (var a in items.Where(x => x.CharacterId == active.CharacterId).ToList())
+                foreach (var a in matches)
                 {
                     byte[] saved;
                     try { saved = Vault.Read(a.Path); } catch { continue; }
@@ -1777,9 +1792,50 @@ namespace RuneLiteSwapper
                     Vault.Store(a.Path, activeBytes, Encrypt);
                     updated.Add(a.Name);
                 }
-                if (updated.Count > 0) Toast("Updated " + string.Join(", ", updated) + " with the new login (right-click > Restore previous login to undo)");
+                if (updated.Count > 0)
+                    Captured("Recaptured " + string.Join(", ", updated), "Saved login replaced with the new one. Right-click > Restore previous login to undo.");
             }
             catch (Exception ex) { Toast("Couldn't update the saved account: " + ex.Message, true); }
+        }
+
+        static string ActiveStamp()
+        {
+            try
+            {
+                if (!File.Exists(Paths.Active)) return null;
+                using (var sha = System.Security.Cryptography.SHA256.Create())
+                    return Convert.ToBase64String(sha.ComputeHash(File.ReadAllBytes(Paths.Active)));
+            }
+            catch { return null; }
+        }
+
+        void Captured(string title, string body)
+        {
+            Toast(title + "  ·  " + body, false, true);
+            if (win.IsActive) return;
+            try
+            {
+                if (tray == null)
+                {
+                    tray = new System.Windows.Forms.NotifyIcon { Text = AppInfo.Name };
+                    using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("app.ico"))
+                        tray.Icon = new System.Drawing.Icon(s);
+                    EventHandler show = delegate
+                    {
+                        if (win.WindowState == WindowState.Minimized) win.WindowState = WindowState.Normal;
+                        win.Activate();
+                    };
+                    tray.BalloonTipClicked += show;
+                    tray.Click += show;
+                }
+                tray.Visible = true;
+                tray.ShowBalloonTip(8000, title, body, System.Windows.Forms.ToolTipIcon.None);
+                // Hide the tray icon again afterwards; the notification stays in the notification centre.
+                var hide = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+                hide.Tick += delegate { hide.Stop(); if (tray != null) tray.Visible = false; };
+                hide.Start();
+            }
+            catch { }
         }
 
         // ---------------- launching
@@ -2299,14 +2355,14 @@ namespace RuneLiteSwapper
             return false;
         }
 
-        void Toast(string text, bool error = false)
+        void Toast(string text, bool error = false, bool success = false)
         {
             statusText.Text = text;
-            statusText.Foreground = (Brush)win.FindResource(error ? "Danger" : "Muted");
+            statusText.Foreground = (Brush)win.FindResource(error ? "Danger" : success ? "Success" : "Muted");
             statusText.ToolTip = text;
             if (statusTimer == null) return;   // called during startup, before the timer exists
             statusTimer.Stop();
-            statusTimer.Interval = TimeSpan.FromSeconds(error ? 10 : 6);
+            statusTimer.Interval = TimeSpan.FromSeconds(error || success ? 10 : 6);
             statusTimer.Start();
         }
 

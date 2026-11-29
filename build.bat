@@ -8,6 +8,7 @@ if not exist app.ico powershell -NoProfile -ExecutionPolicy Bypass -File make-ic
   /r:PresentationFramework.dll /r:PresentationCore.dll /r:WindowsBase.dll /r:System.Xaml.dll ^
   /r:System.Web.Extensions.dll /r:System.Core.dll /r:System.Security.dll ^
   /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
+  /r:System.Windows.Forms.dll /r:System.Drawing.dll ^
   /r:"%FW%\System.Runtime.dll" /r:"%FW%\System.Runtime.InteropServices.WindowsRuntime.dll" ^
   /r:"%WINDIR%\System32\WinMetadata\Windows.Foundation.winmd" /r:"%WINDIR%\System32\WinMetadata\Windows.Security.winmd" ^
   /resource:Styles.xaml,Styles.xaml /resource:MainWindow.xaml,MainWindow.xaml ^

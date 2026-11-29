@@ -29,6 +29,9 @@ Saving your accounts (first time)
 2. Open the Jagex Launcher, pick a character, choose RuneLite and press Play.
    Wait for RuneLite to finish loading, then close it.
 3. In the swapper, click "Save current" and give the account a name.
+   While Capture is on, the swapper confirms each login it picks up ("Captured" for a
+   new character, "Recaptured" when a saved one is replaced), with a Windows
+   notification if the swapper is in the background.
 4. Repeat for each character. Turn Capture mode off when you're done.
 
 
