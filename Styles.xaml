@@ -219,7 +219,7 @@
 
     <!-- Compact single-line account row -->
     <Style x:Key="AccountRow" TargetType="ListBoxItem">
-        <Setter Property="Margin" Value="0,0,4,4"/>
+        <Setter Property="Margin" Value="0,0,4,3"/>
         <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -227,7 +227,7 @@
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
                     <Border x:Name="row" Background="{StaticResource Surface}" BorderBrush="{StaticResource Line}"
-                            BorderThickness="1" CornerRadius="7" Padding="6,5,4,5" SnapsToDevicePixels="True">
+                            BorderThickness="1" CornerRadius="7" Padding="6,3,4,3" SnapsToDevicePixels="True">
                         <ContentPresenter/>
                     </Border>
                     <ControlTemplate.Triggers>

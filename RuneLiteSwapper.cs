@@ -44,7 +44,7 @@ namespace RuneLiteSwapper
     static class AppInfo
     {
         public const string Name = "RuneLite Account Swapper";
-        public const string Version = "1.0.12";
+        public const string Version = "1.0.13";
     }
 
     // ------------------------------------------------------------------ updates (GitHub releases)
@@ -594,6 +594,16 @@ namespace RuneLiteSwapper
         public static bool Blank(string s) { return string.IsNullOrWhiteSpace(s); }
     }
 
+    public class WindowPlace
+    {
+        public double Left { get; set; }
+        public double Top { get; set; }
+        public double Width { get; set; }
+        public double Height { get; set; }
+        public bool Sized { get; set; }       // the user resized it (otherwise the height follows the list)
+        public bool Maximized { get; set; }
+    }
+
     public class AppSettings
     {
         public LaunchOptions Defaults { get; set; }
@@ -616,6 +626,8 @@ namespace RuneLiteSwapper
         // Accounts whose saved login Jagex rejected (401) after a launch: account key -> when (local ticks).
         // Cleared by a later successful launch, or ignored once the saved file is newer (recaptured).
         public Dictionary<string, long> Rejected { get; set; }
+        // Where the window was and how big, when it was last closed (null = default: centred, fits the list).
+        public WindowPlace Placement { get; set; }
         [ScriptIgnore] public bool Wipe { get { return WipeActive ?? true; } set { WipeActive = value; } }
         // The settings file exists but couldn't be read. Starting fresh would silently forget which accounts are
         // set to Require authentication, so instead every account is treated as requiring it and nothing is saved over the file
@@ -1180,9 +1192,10 @@ namespace RuneLiteSwapper
             Watch(Paths.RuneLiteDir, "credentials.properties");
             Watch(Paths.Store, "*" + Paths.Ext);
 
-            // Window fits its content (grows/shrinks with the account count) until the list hits
-            // ~55% of the screen, then the list scrolls. Once the user drag-resizes, the list fills the window.
-            list.MaxHeight = Math.Max(160, SystemParameters.WorkArea.Height * 0.55);
+            // Window fits its content (grows/shrinks with the account count) until the list shows about
+            // 12 rows (or 40% of the screen on a small one), then the list scrolls. Once the user drag-resizes,
+            // the list fills the window, and that size and position are remembered for next time.
+            list.MaxHeight = Math.Max(160, Math.Min(SystemParameters.WorkArea.Height * 0.4, 12 * 33));
             win.SizeChanged += delegate
             {
                 if (win.SizeToContent == SizeToContent.Manual && !double.IsPositiveInfinity(list.MaxHeight))
@@ -1191,6 +1204,8 @@ namespace RuneLiteSwapper
                     list.VerticalAlignment = VerticalAlignment.Stretch;
                 }
             };
+            RestorePlacement();
+            win.Closing += delegate { SavePlacement(); };
 
             LoadCaptureMode();
             UpdateDefaultsText();
@@ -2031,6 +2046,45 @@ namespace RuneLiteSwapper
                 var hide = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
                 hide.Tick += delegate { hide.Stop(); if (tray != null) tray.Visible = false; };
                 hide.Start();
+            }
+            catch { }
+        }
+
+        // ---------------- window size and position
+
+        void RestorePlacement()
+        {
+            var pl = settings.Placement;
+            if (pl == null || pl.Width < 100 || (pl.Sized && pl.Height < 100)) return;
+            // Only if the title bar would be on a screen (a monitor may have been unplugged since).
+            var screen = new Rect(SystemParameters.VirtualScreenLeft, SystemParameters.VirtualScreenTop,
+                                  SystemParameters.VirtualScreenWidth, SystemParameters.VirtualScreenHeight);
+            if (!screen.Contains(new Point(pl.Left + 60, pl.Top + 15)) || !screen.Contains(new Point(pl.Left + pl.Width - 60, pl.Top + 15))) return;
+            win.WindowStartupLocation = WindowStartupLocation.Manual;
+            win.Left = pl.Left;
+            win.Top = pl.Top;
+            win.Width = Math.Max(win.MinWidth, pl.Width);
+            if (pl.Sized)
+            {
+                win.SizeToContent = SizeToContent.Manual;
+                win.Height = Math.Min(pl.Height, screen.Height);
+            }
+            if (pl.Maximized) win.WindowState = WindowState.Maximized;
+        }
+
+        void SavePlacement()
+        {
+            try
+            {
+                var b = win.WindowState == WindowState.Normal ? new Rect(win.Left, win.Top, win.ActualWidth, win.ActualHeight) : win.RestoreBounds;
+                if (b.IsEmpty || b.Width < 100 || double.IsNaN(b.Left)) return;
+                settings.Placement = new WindowPlace
+                {
+                    Left = Math.Round(b.Left), Top = Math.Round(b.Top), Width = Math.Round(b.Width), Height = Math.Round(b.Height),
+                    Sized = win.SizeToContent == SizeToContent.Manual || win.WindowState == WindowState.Maximized,
+                    Maximized = win.WindowState == WindowState.Maximized,
+                };
+                settings.Save();   // closing: nowhere to show an error, and nothing is lost but the size
             }
             catch { }
         }

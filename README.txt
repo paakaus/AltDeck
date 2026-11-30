@@ -43,6 +43,8 @@ Everyday use
 - Click accounts to select them (the number shows launch order), then "Launch".
   Each client is started only after the previous one has loaded, and the swapper
   checks each window opened on the right character.
+- The window grows with your list up to about 12 accounts, then the list scrolls.
+  Resize or move it and it reopens the same way next time.
 - Drag the handle on the left of a row to reorder. Alt+Up/Down also works.
 - The gear on a row: rename, RuneLite profile, default world, client scale, extra
   arguments, and "Require authentication".
