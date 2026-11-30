@@ -44,7 +44,7 @@ namespace RuneLiteSwapper
     static class AppInfo
     {
         public const string Name = "RuneLite Account Swapper";
-        public const string Version = "1.0.11";
+        public const string Version = "1.0.12";
     }
 
     // ------------------------------------------------------------------ updates (GitHub releases)
@@ -172,6 +172,7 @@ namespace RuneLiteSwapper
         public const string Ext = ".properties";
         public const string PrevExt = ".prev";   // previous login, kept when Capture replaces a saved one
         public static readonly string PrevDir = Path.Combine(Store, "previous");
+        public static readonly string ClientLog = Path.Combine(RuneLiteDir, "logs", "client.log");
         public const string CaptureArg = "--insecure-write-credentials";
 
         // accounts\credentials-X.properties  ->  accounts\previous\credentials-X.properties.prev
@@ -612,6 +613,9 @@ namespace RuneLiteSwapper
         public bool InstallPromptDismissed { get; set; }
         // When Capture mode was last turned on (local DateTime ticks; 0 = unknown). Logins saved since then count as done.
         public long CaptureSince { get; set; }
+        // Accounts whose saved login Jagex rejected (401) after a launch: account key -> when (local ticks).
+        // Cleared by a later successful launch, or ignored once the saved file is newer (recaptured).
+        public Dictionary<string, long> Rejected { get; set; }
         [ScriptIgnore] public bool Wipe { get { return WipeActive ?? true; } set { WipeActive = value; } }
         // The settings file exists but couldn't be read. Starting fresh would silently forget which accounts are
         // set to Require authentication, so instead every account is treated as requiring it and nothing is saved over the file
@@ -644,6 +648,7 @@ namespace RuneLiteSwapper
             if (s.Accounts == null) s.Accounts = new Dictionary<string, LaunchOptions>();
             if (s.Order == null) s.Order = new List<string>();
             if (s.Secure == null) s.Secure = new List<string>();
+            if (s.Rejected == null) s.Rejected = new Dictionary<string, long>();
             return s;
         }
 
@@ -760,6 +765,19 @@ namespace RuneLiteSwapper
         // Saved since Capture mode was turned on (shown in green).
         bool fresh;
         public bool IsFresh { get { return fresh; } set { if (fresh != value) { fresh = value; Notify("IsFresh"); } } }
+        // Jagex rejected this saved login (401) the last time it was launched, and it hasn't been recaptured since.
+        DateTime rejected;
+        public DateTime RejectedAt { get { return rejected; } set { if (rejected != value) { rejected = value; Notify("IsRejected"); Notify("RejectedTip"); } } }
+        public bool IsRejected { get { return rejected != DateTime.MinValue; } }
+        public string RejectedTip
+        {
+            get
+            {
+                return "Jagex rejected this saved login (401 Unauthorized) " + Fmt.When(rejected) +
+                    ". The session in it has ended (e.g. after End sessions or signing in again elsewhere).\n" +
+                    "Fix: turn on Capture, then play this character once from the Jagex Launcher.";
+            }
+        }
 
         public Brush AvatarBrush
         {
@@ -863,6 +881,24 @@ namespace RuneLiteSwapper
             EnumWindows(cb, IntPtr.Zero);
             GC.KeepAlive(cb);
             return res;
+        }
+
+        public static string TitleOf(IntPtr h)
+        {
+            var sb = new StringBuilder(256);
+            GetWindowText(h, sb, sb.Capacity);
+            return sb.ToString();
+        }
+
+        // Calls back (on the UI thread) whenever another window comes to the foreground.
+        public delegate void WinEventProc(IntPtr hook, uint ev, IntPtr hwnd, int idObject, int idChild, uint thread, uint time);
+        [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint min, uint max, IntPtr mod, WinEventProc proc, uint pid, uint tid, uint flags);
+        [DllImport("user32.dll")] public static extern bool UnhookWinEvent(IntPtr hook);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        const uint EVENT_SYSTEM_FOREGROUND = 3, WINEVENT_OUTOFCONTEXT = 0;
+        public static IntPtr HookForeground(WinEventProc proc)
+        {
+            return SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, proc, 0, 0, WINEVENT_OUTOFCONTEXT);
         }
     }
 
@@ -1160,6 +1196,7 @@ namespace RuneLiteSwapper
             UpdateDefaultsText();
             Reload();
             lastActive = ActiveStamp();   // only logins written after opening are announced
+            StartLoginWatch();
             win.Closed += delegate { if (tray != null) { tray.Visible = false; tray.Dispose(); } };
             // With "Clear after launch" on, don't leave a plain-text session lying around from earlier:
             // if credentials.properties belongs to a saved account, sync it into the encrypted copy and remove it.
@@ -1459,6 +1496,7 @@ namespace RuneLiteSwapper
                 }
             }
             finally { suppressSel = false; }
+            ApplyRejected();
             Renumber();
             RefreshActive();
             RefreshRunning();
@@ -1494,9 +1532,11 @@ namespace RuneLiteSwapper
             foreach (var a in items) a.IsFresh = capturing && a.Modified >= since;
             int total = items.Count(a => a.IsRunning);
             int done = items.Count(a => a.IsFresh);
+            int rejectedCount = items.Count(a => a.IsRejected);
             if (selOrder.Count == 0)
                 selText.Text = (items.Count == 1 ? "1 account" : items.Count + " accounts") + (total > 0 ? "  ·  " + total + " running" : "")
-                    + (capturing && items.Count > 0 ? "  ·  " + done + " of " + items.Count + " captured" : "");
+                    + (capturing && items.Count > 0 ? "  ·  " + done + " of " + items.Count + " captured" : "")
+                    + (rejectedCount > 0 ? "  ·  " + rejectedCount + " login" + (rejectedCount == 1 ? "" : "s") + " rejected" : "");
             selText.ToolTip = capturing ? "Green dates: logins captured since you turned Capture on" : null;
         }
 
@@ -1963,6 +2003,12 @@ namespace RuneLiteSwapper
         void Captured(string title, string body)
         {
             Toast(title + "  ·  " + body, false, true);
+            Balloon(title, body);
+        }
+
+        // A Windows notification, only when the app is in the background (the status line covers the foreground).
+        void Balloon(string title, string body)
+        {
             if (win.IsActive) return;
             try
             {
@@ -1987,6 +2033,134 @@ namespace RuneLiteSwapper
                 hide.Start();
             }
             catch { }
+        }
+
+        // ---------------- login check
+        // A client opens (window titled "RuneLite - <character>") whether or not the saved session still works;
+        // Jagex only checks it when Play Now is pressed. A rejected session makes RuneLite log
+        // "Login authentication error. Response code: 401 Unauthorized" to ~/.runelite/logs/client.log. Every
+        // client writes to that one file and the line doesn't say which client wrote it, but Play Now is
+        // clicked in the client that's in front, so a 401 is put down to the RuneLite window last in the foreground.
+
+        const string TitlePrefix = "RuneLite - ";
+        long logPos = -1;
+        DispatcherTimer loginTimer;
+        IntPtr fgHook;
+        Win32.WinEventProc fgProc;   // kept referenced: native code calls it
+        // RuneLite windows as they came to the front: when, and the character in the title.
+        readonly List<KeyValuePair<DateTime, string>> fgHistory = new List<KeyValuePair<DateTime, string>>();
+
+        void StartLoginWatch()
+        {
+            // only lines written from now on
+            try { logPos = File.Exists(Paths.ClientLog) ? new FileInfo(Paths.ClientLog).Length : 0; } catch { logPos = 0; }
+            try
+            {
+                fgProc = delegate(IntPtr hook, uint ev, IntPtr hwnd, int o, int c, uint th, uint time) { NoteForeground(hwnd); };
+                fgHook = Win32.HookForeground(fgProc);
+            }
+            catch { }
+            NoteForeground(Win32.GetForegroundWindow());
+            loginTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            loginTimer.Tick += delegate { CheckLogins(); };
+            loginTimer.Start();
+            win.Closed += delegate { loginTimer.Stop(); if (fgHook != IntPtr.Zero) Win32.UnhookWinEvent(fgHook); };
+        }
+
+        void NoteForeground(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            string title;
+            try { title = Win32.TitleOf(hwnd); } catch { return; }
+            if (!title.StartsWith(TitlePrefix)) return;
+            var name = title.Substring(TitlePrefix.Length).Trim();
+            if (fgHistory.Count > 0 && fgHistory[fgHistory.Count - 1].Value == name) return;   // still the same client
+            fgHistory.Add(new KeyValuePair<DateTime, string>(DateTime.Now, name));
+            if (fgHistory.Count > 200) fgHistory.RemoveAt(0);
+        }
+
+        void CheckLogins()
+        {
+            // Also polled: a client's title gets the character name a moment after its window first comes to the front.
+            NoteForeground(Win32.GetForegroundWindow());
+            foreach (var line in NewLogLines())
+            {
+                if (!line.Contains("Login authentication error") && !line.Contains("401 Unauthorized")) continue;
+                DateTime at;
+                if (line.Length < 19 || !DateTime.TryParseExact(line.Substring(0, 19), "yyyy-MM-dd HH:mm:ss",
+                        System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out at))
+                    at = DateTime.Now;
+                // The client in front when it happened (log times are whole seconds, so up to the end of that second).
+                var limit = at.AddSeconds(1);
+                string who = null;
+                for (int i = fgHistory.Count - 1; i >= 0; i--)
+                    if (fgHistory[i].Key <= limit) { who = fgHistory[i].Value; break; }
+                if (who == null) { Toast("A RuneLite client's login was rejected (401), but I couldn't tell which one", true); continue; }
+                LoginRejected(who);
+            }
+        }
+        // Complete lines appended to client.log since the last read.
+        List<string> NewLogLines()
+        {
+            var lines = new List<string>();
+            try
+            {
+                if (!File.Exists(Paths.ClientLog)) return lines;
+                using (var fs = new FileStream(Paths.ClientLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    if (fs.Length < logPos) logPos = 0;   // rolled over to a new file
+                    if (fs.Length == logPos) return lines;
+                    fs.Seek(logPos, SeekOrigin.Begin);
+                    var buf = new byte[Math.Min(fs.Length - logPos, 8 * 1024 * 1024)];
+                    int n = 0, r;
+                    while (n < buf.Length && (r = fs.Read(buf, n, buf.Length - n)) > 0) n += r;
+                    int end = Array.LastIndexOf(buf, (byte)'\n', n - 1);
+                    if (end < 0) return lines;   // no complete line yet
+                    logPos += end + 1;
+                    lines.AddRange(Encoding.UTF8.GetString(buf, 0, end).Split('\n'));
+                }
+            }
+            catch { }
+            return lines;
+        }
+
+        // The list may have been reloaded since the launch (new row objects), so these go through
+        // settings and ApplyRejected rather than the row object the launch started with.
+        // Marks the saved account(s) for this character. Goes through settings + ApplyRejected (not a row object)
+        // because the list may have been reloaded since the client was launched.
+        void LoginRejected(string character)
+        {
+            var hits = items.Where(x => string.Equals(x.DisplayName, character, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (hits.Count == 0)
+            {
+                Toast(character + ": login rejected by Jagex (401). It isn't a saved account here.", true);
+                return;
+            }
+            foreach (var a in hits) settings.Rejected[a.Key] = DateTime.Now.Ticks;
+            Persist();
+            ApplyRejected();
+            RefreshRunning();
+            var names = string.Join(", ", hits.Select(x => x.Name));
+            const string fix = "Turn on Capture and play it once from the Jagex Launcher to replace it.";
+            Toast(names + ": Jagex rejected the saved login (401). " + fix, true);
+            Balloon(names + ": login rejected", "The saved session has ended. " + fix);
+        }
+
+        // Shows the "Login rejected" badge from settings, unless the saved login has been replaced since.
+        void ApplyRejected()
+        {
+            bool changed = false;
+            foreach (var a in items)
+            {
+                long t;
+                if (settings.Rejected.TryGetValue(a.Key, out t) && a.Modified <= new DateTime(t)) a.RejectedAt = new DateTime(t);
+                else
+                {
+                    a.RejectedAt = DateTime.MinValue;
+                    if (settings.Rejected.Remove(a.Key)) changed = true;   // recaptured since
+                }
+            }
+            if (changed && !settings.Damaged) Persist();
         }
 
         // ---------------- launching
@@ -2069,7 +2243,10 @@ namespace RuneLiteSwapper
                         throw new Exception("Expected " + a.DisplayName + " but the client loaded " + shown + "; stopped");
                 }
                 progress.Value = 1;
-                Toast(accts.Count > 1 ? "Launched " + launched + " accounts, all verified" : "Launched " + accts[0].Name + ", verified");
+                // The window proves the right character was loaded; whether Jagex accepts the saved session is
+                // only known once Play Now is pressed (see CheckLogins).
+                Toast(accts.Count > 1 ? "Launched " + launched + " accounts (right characters loaded)"
+                                      : "Launched " + accts[0].Name + " (right character loaded)");
             }
             catch (OperationCanceledException) { Toast("Cancelled after " + launched + " of " + accts.Count); }
             catch (Exception ex) { Toast("Launch failed: " + ex.Message, true); }

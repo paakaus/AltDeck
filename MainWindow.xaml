@@ -135,6 +135,14 @@
                                         <TextBlock Text="{Binding RunningText}" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource Success}"/>
                                     </StackPanel>
                                 </Border>
+                                <Border x:Name="rejPill" Visibility="Collapsed" Margin="7,0,0,0" Padding="6,0,6,1" CornerRadius="7"
+                                        Background="#26EF4444" VerticalAlignment="Center" ToolTip="{Binding RejectedTip}"
+                                        AutomationProperties.AutomationId="RejectedBadge" AutomationProperties.Name="Login rejected">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="&#xE783;" FontFamily="{StaticResource Icons}" FontSize="9" Foreground="{StaticResource Danger}" VerticalAlignment="Center" Margin="0,1,4,0"/>
+                                        <TextBlock Text="Login rejected" FontSize="10" FontWeight="SemiBold" Foreground="{StaticResource Danger}"/>
+                                    </StackPanel>
+                                </Border>
                                 <Border x:Name="pill" Visibility="Collapsed" Margin="6,0,0,0" Padding="5,0,5,1" CornerRadius="7"
                                         BorderBrush="{StaticResource Line}" BorderThickness="1" VerticalAlignment="Center"
                                         ToolTip="Currently in credentials.properties: what RuneLite logs into if you start it yourself">
@@ -168,6 +176,10 @@
                             </DataTrigger>
                             <DataTrigger Binding="{Binding IsFresh}" Value="True">
                                 <Setter TargetName="when" Property="Foreground" Value="{StaticResource Success}"/>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsRejected}" Value="True">
+                                <Setter TargetName="rejPill" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="when" Property="Foreground" Value="{StaticResource Danger}"/>
                             </DataTrigger>
                             <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
                                 <Setter TargetName="chk" Property="Background" Value="{StaticResource Accent}"/>

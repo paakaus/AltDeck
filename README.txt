@@ -54,6 +54,10 @@ Everyday use
   Your accounts and settings are kept. The app also checks once when it opens and turns
   the arrow green if an update is available. These checks are the only times it goes
   online, and they send nothing but the app's name and version.
+- "Login rejected" (red badge): when you press Play Now and Jagex refuses the saved
+  session (401 Unauthorized, e.g. after "End sessions"), the swapper reads that from
+  RuneLite's log and marks the account whose RuneLite window you were in. Recapture it
+  (below) and the badge goes away. The count at the bottom shows how many are rejected.
 - Changed a password? Turn on Capture and play that character once from the Jagex
   Launcher: the saved login is replaced automatically. The old one is kept; right-click
   the account > "Restore previous login" to swap back.
