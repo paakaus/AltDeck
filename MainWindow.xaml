@@ -22,25 +22,34 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <StackPanel VerticalAlignment="Center">
-                <TextBlock Text="Accounts" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
-                <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                    <Ellipse x:Name="ActiveDot" Width="6" Height="6" Fill="{StaticResource Success}" VerticalAlignment="Center" Margin="0,1,6,0"/>
-                    <TextBlock x:Name="ActiveText" FontSize="11.5" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
-                </StackPanel>
-                <!-- Stays visible for as long as a login is on disk in plain text -->
-                <Border x:Name="PlainWarn" Visibility="Collapsed" Margin="0,6,0,0" Padding="8,4,4,4" CornerRadius="6"
-                        Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}" BorderThickness="1" HorizontalAlignment="Left">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource Icons}" FontSize="11" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,1,6,0"/>
-                        <TextBlock x:Name="PlainWarnText" AutomationProperties.AutomationId="PlainWarnText" FontSize="11.5" Foreground="{StaticResource Accent}"
-                                   VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="380"/>
-                        <Button x:Name="PlainClearBtn" AutomationProperties.Name="Clear plain-text login" Style="{StaticResource BaseButton}"
-                                Padding="8,2" FontSize="11.5" Margin="8,0,0,0" VerticalAlignment="Center" Content="Clear"
-                                ToolTip="Delete credentials.properties (any refreshed login is saved into the encrypted copy first)"/>
-                    </StackPanel>
-                </Border>
-            </StackPanel>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <TextBlock Text="Accounts" FontSize="17" FontWeight="SemiBold" Foreground="{StaticResource Text}" VerticalAlignment="Center"/>
+            <!-- full width under the title and buttons, wrapping instead of being cut off -->
+            <DockPanel Grid.Row="1" Grid.ColumnSpan="2" Margin="0,3,0,0">
+                <Ellipse x:Name="ActiveDot" DockPanel.Dock="Left" Width="6" Height="6" Fill="{StaticResource Success}" VerticalAlignment="Top" Margin="0,6,6,0"/>
+                <TextBlock x:Name="ActiveText" FontSize="11.5" Foreground="{StaticResource Muted}" TextWrapping="Wrap"/>
+            </DockPanel>
+            <!-- Stays visible for as long as a login is on disk in plain text -->
+            <Border x:Name="PlainWarn" Grid.Row="2" Grid.ColumnSpan="2" Visibility="Collapsed" Margin="0,6,0,0" Padding="8,4,4,4" CornerRadius="6"
+                    Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}" BorderThickness="1">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource Icons}" FontSize="11" Foreground="{StaticResource Accent}" VerticalAlignment="Top" Margin="0,3,6,0"/>
+                    <TextBlock x:Name="PlainWarnText" Grid.Column="1" AutomationProperties.AutomationId="PlainWarnText" FontSize="11.5" Foreground="{StaticResource Accent}"
+                               VerticalAlignment="Center" TextWrapping="Wrap"/>
+                    <Button x:Name="PlainClearBtn" Grid.Column="2" AutomationProperties.Name="Clear plain-text login" Style="{StaticResource BaseButton}"
+                            Padding="8,2" FontSize="11.5" Margin="8,0,0,0" VerticalAlignment="Center" Content="Clear"
+                            ToolTip="Delete credentials.properties (any refreshed login is saved into the encrypted copy first)"/>
+                </Grid>
+            </Border>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="SaveBtn" AutomationProperties.Name="Save current" Style="{StaticResource BaseButton}" Padding="10,5" FontSize="12.5"
                         ToolTip="Save the active credentials.properties as an account">
@@ -61,15 +70,21 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid Grid.ColumnSpan="2">
                 <TextBox x:Name="Search" Padding="28,5,8,5" FontSize="12.5"/>
                 <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="11.5" Foreground="{StaticResource Muted2}"
                            Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
                 <TextBlock x:Name="SearchHint" Text="Search" Foreground="{StaticResource Muted2}" FontSize="12.5"
                            Margin="30,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
             </Grid>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="8,0,0,0" VerticalAlignment="Center">
-                <TextBlock x:Name="SelText" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,4,0"/>
+            <!-- counts on their own line under the search box, so neither squeezes the other -->
+            <TextBlock x:Name="SelText" Grid.Row="1" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center"
+                       Margin="2,6,8,0" TextWrapping="Wrap"/>
+            <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Margin="0,4,0,0" VerticalAlignment="Center">
                 <Button x:Name="SelectAllBtn" Style="{StaticResource GhostButton}" Content="All" Padding="7,4" FontSize="12" ToolTip="Select all"/>
                 <Button x:Name="ClearBtn" Style="{StaticResource GhostButton}" Content="None" Padding="7,4" FontSize="12" ToolTip="Clear selection"/>
             </StackPanel>
@@ -200,7 +215,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="Defaults" Foreground="{StaticResource Text}" FontSize="12.5" VerticalAlignment="Center"/>
                     <TextBlock x:Name="DefaultsText" Grid.Column="1" Foreground="{StaticResource Muted}" FontSize="11.5" Margin="10,0,8,0"
-                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                               VerticalAlignment="Center" TextWrapping="Wrap"/>
                     <Button x:Name="DefaultsBtn" AutomationProperties.Name="Edit launch defaults" Grid.Column="2" Style="{StaticResource BaseButton}"
                             Padding="9,3" FontSize="12" VerticalAlignment="Center" Content="Edit"/>
                 </Grid>
@@ -232,7 +247,7 @@
                 <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock x:Name="StatusText" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center"
-                       TextTrimming="CharacterEllipsis" Margin="0,0,10,0"/>
+                       TextWrapping="Wrap" Margin="0,0,10,0"/>
             <Button x:Name="EditSelBtn" AutomationProperties.Name="Edit selected" Grid.Column="1" Style="{StaticResource BaseButton}"
                     Padding="12,7" Margin="0,0,8,0" Visibility="Collapsed"
                     ToolTip="Edit launch options for all selected accounts at once"/>

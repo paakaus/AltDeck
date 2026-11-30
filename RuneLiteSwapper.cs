@@ -44,7 +44,7 @@ namespace RuneLiteSwapper
     static class AppInfo
     {
         public const string Name = "RuneLite Account Swapper";
-        public const string Version = "1.0.10";
+        public const string Version = "1.0.11";
     }
 
     // ------------------------------------------------------------------ updates (GitHub releases)
@@ -1496,7 +1496,8 @@ namespace RuneLiteSwapper
             int done = items.Count(a => a.IsFresh);
             if (selOrder.Count == 0)
                 selText.Text = (items.Count == 1 ? "1 account" : items.Count + " accounts") + (total > 0 ? "  ·  " + total + " running" : "")
-                    + (capturing && items.Count > 0 ? "  ·  " + done + " of " + items.Count + " captured since Capture on" : "");
+                    + (capturing && items.Count > 0 ? "  ·  " + done + " of " + items.Count + " captured" : "");
+            selText.ToolTip = capturing ? "Green dates: logins captured since you turned Capture on" : null;
         }
 
         string AccountSummary(AccountVM a)
@@ -1927,7 +1928,7 @@ namespace RuneLiteSwapper
                 var matches = items.Where(x => x.CharacterId == active.CharacterId).ToList();
                 if (matches.Count == 0)
                 {
-                    Captured("Captured " + name, "New login captured. Click Save current to keep it.");
+                    Captured("Captured " + name, "Click Save current to keep it.");
                     return;
                 }
                 var updated = new List<string>();
@@ -1943,7 +1944,7 @@ namespace RuneLiteSwapper
                     updated.Add(a.Name);
                 }
                 if (updated.Count > 0)
-                    Captured("Recaptured " + string.Join(", ", updated), "Saved login replaced with the new one. Right-click > Restore previous login to undo.");
+                    Captured("Recaptured " + string.Join(", ", updated), "Old login kept: right-click > Restore previous login.");
             }
             catch (Exception ex) { Toast("Couldn't update the saved account: " + ex.Message, true); }
         }
