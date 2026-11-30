@@ -28,6 +28,18 @@
                     <Ellipse x:Name="ActiveDot" Width="6" Height="6" Fill="{StaticResource Success}" VerticalAlignment="Center" Margin="0,1,6,0"/>
                     <TextBlock x:Name="ActiveText" FontSize="11.5" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
+                <!-- Stays visible for as long as a login is on disk in plain text -->
+                <Border x:Name="PlainWarn" Visibility="Collapsed" Margin="0,6,0,0" Padding="8,4,4,4" CornerRadius="6"
+                        Background="{StaticResource AccentSoft}" BorderBrush="{StaticResource Accent}" BorderThickness="1" HorizontalAlignment="Left">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource Icons}" FontSize="11" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,1,6,0"/>
+                        <TextBlock x:Name="PlainWarnText" AutomationProperties.AutomationId="PlainWarnText" FontSize="11.5" Foreground="{StaticResource Accent}"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="380"/>
+                        <Button x:Name="PlainClearBtn" AutomationProperties.Name="Clear plain-text login" Style="{StaticResource BaseButton}"
+                                Padding="8,2" FontSize="11.5" Margin="8,0,0,0" VerticalAlignment="Center" Content="Clear"
+                                ToolTip="Delete credentials.properties (any refreshed login is saved into the encrypted copy first)"/>
+                    </StackPanel>
+                </Border>
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                 <Button x:Name="SaveBtn" AutomationProperties.Name="Save current" Style="{StaticResource BaseButton}" Padding="10,5" FontSize="12.5"
@@ -97,7 +109,7 @@
 
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                 <TextBlock x:Name="lock" Text="&#xE72E;" FontFamily="{StaticResource Icons}" FontSize="11" Foreground="{StaticResource Accent}"
-                                           VerticalAlignment="Center" Margin="0,1,6,0" Visibility="Collapsed" ToolTip="Extra secure: needs Windows Hello to use"/>
+                                           VerticalAlignment="Center" Margin="0,1,6,0" Visibility="Collapsed" ToolTip="Requires authentication: asks for Windows Hello before use"/>
                                 <TextBlock Text="{Binding Name}" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
                                 <TextBlock x:Name="disp" Text="{Binding DisplayHint}" Foreground="{StaticResource Muted2}" FontSize="12" Margin="7,0,0,0" VerticalAlignment="Center"/>
                                 <Border x:Name="runPill" Visibility="Collapsed" Margin="7,0,0,0" Padding="6,0,6,1" CornerRadius="7"

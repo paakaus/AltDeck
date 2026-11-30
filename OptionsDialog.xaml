@@ -18,7 +18,7 @@
                     <StackPanel>
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xE72E;" FontFamily="{StaticResource Icons}" FontSize="12" Foreground="{StaticResource Accent}" VerticalAlignment="Center" Margin="0,1,6,0"/>
-                            <TextBlock Text="Extra secure" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
+                            <TextBlock Text="Require authentication" FontWeight="SemiBold" Foreground="{StaticResource Text}"/>
                         </StackPanel>
                         <TextBlock Text="Ask for Windows Hello (PIN, fingerprint or face) before launching, editing, renaming, deleting or showing this account."
                                    FontSize="11.5" Foreground="{StaticResource Muted2}" TextWrapping="Wrap" MaxWidth="330" Margin="0,3,0,0"/>

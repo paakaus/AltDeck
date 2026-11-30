@@ -45,7 +45,7 @@ Everyday use
   checks each window opened on the right character.
 - Drag the handle on the left of a row to reorder. Alt+Up/Down also works.
 - The gear on a row: rename, RuneLite profile, default world, client scale, extra
-  arguments, and "Extra secure".
+  arguments, and "Require authentication".
 - Select several accounts and press "Edit N" to change them all at once.
 - "Defaults" applies to every account unless the account overrides it.
 - A green "Running" badge shows which accounts have a client open.
@@ -64,14 +64,19 @@ Security
 - "Encrypt" (off by default) encrypts saved accounts with Windows (DPAPI) so they
   only open under your Windows account on this PC. Moving to a new PC then means
   saving them again. Turning it off converts the files back to plain text.
-- "Extra secure" accounts ask for Windows Hello (PIN, fingerprint or face)
-  before they can be launched, edited, renamed, deleted or shown in Explorer.
+- "Require authentication" accounts ask for Windows Hello (PIN, fingerprint or
+  face) before they can be launched, edited, renamed, deleted or shown in Explorer.
   Turning it on also turns on Encrypt. If Windows Hello isn't available, you're
   asked to set a backup passphrase at that moment; it can't be created later.
-  Extra secure stops use through this app. It can't stop malware or someone who
-  is already signed in to your Windows account.
+  This is a check inside this app only: the encryption isn't tied to Windows Hello.
+  It can't stop malware or someone who is already signed in to your Windows account.
 - "Clear after launch" removes RuneLite's plain-text credentials.properties as
-  soon as the client has read it.
+  soon as the client has read it. If a launch is cancelled or fails, the file can't
+  safely be removed yet, so a warning stays at the top of the window, with a Clear
+  button, for as long as any login is on disk in plain text.
+- Deleting a file doesn't securely erase it. On an SSD the old contents can't be
+  reliably overwritten, which is another reason to use "End sessions" if in doubt.
+- Only one copy of the app runs at a time; opening it again brings up the running one.
 - A saved login works like a password. NEVER share credential files, and never
   paste their contents anywhere. Share only this app.
 - If you think a login leaked, use "End sessions" on your Jagex account page;

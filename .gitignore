@@ -10,3 +10,27 @@ settings.json*
 *.rlswap
 *.damaged
 *.broken
+
+# Sensitive local data
+accounts/
+previous/
+.runelite/
+.env
+.env.*
+*.log
+*.bak
+*.dmp
+
+# Signing certificates
+*.pfx
+*.p12
+*.pem
+*.key
+
+# Development environment
+.vs/
+bin/
+obj/
+*.user
+*.suo
+*.pdb

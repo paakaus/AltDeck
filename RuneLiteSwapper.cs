@@ -44,7 +44,7 @@ namespace RuneLiteSwapper
     static class AppInfo
     {
         public const string Name = "RuneLite Account Swapper";
-        public const string Version = "1.0.9";
+        public const string Version = "1.0.10";
     }
 
     // ------------------------------------------------------------------ updates (GitHub releases)
@@ -251,8 +251,10 @@ namespace RuneLiteSwapper
     {
         public const string TmpExt = ".rlswap";
 
-        // Removes temp files left by an interrupted write (one could hold a decrypted login).
-        // Only files older than two minutes, so another running copy's in-progress write is left alone.
+        // Startup recovery: removes temp files left by a crash or power loss mid-write (one could hold a login,
+        // e.g. the plain credentials.properties). Only one copy of the app runs at a time (see Program.Main),
+        // so nothing found here can be another copy's write in progress.
+        // Note: deleting a file doesn't securely erase it; on an SSD the old blocks can't be reliably overwritten.
         public static void CleanupTemp(params string[] dirs)
         {
             foreach (var d in dirs)
@@ -261,40 +263,56 @@ namespace RuneLiteSwapper
                 {
                     if (!Directory.Exists(d)) continue;
                     foreach (var f in Directory.GetFiles(d, "*" + TmpExt))
-                        try { if (DateTime.Now - File.GetLastWriteTime(f) > TimeSpan.FromMinutes(2)) File.Delete(f); } catch { }
+                        try { File.Delete(f); } catch { }
                 }
                 catch { }
             }
         }
 
+        // Fixed temp name on purpose: AppSettings.Load recovers settings.json from it after an interrupted save.
+        // Only used for files without logins (app settings, RuneLite profile properties).
         public static void WriteAtomic(string path, string content)
         {
             var tmp = path + TmpExt;
             File.WriteAllText(tmp, content, new UTF8Encoding(false));
-            Retry(delegate { File.Replace(tmp, path, null); });
+            try { Retry(delegate { File.Replace(tmp, path, null); }); }
+            catch { TryDelete(tmp); throw; }
         }
 
+        // Login files: a unique temp name per write, always removed if the swap fails.
         public static void WriteAtomicBytes(string path, byte[] content)
         {
-            var tmp = path + TmpExt;
-            File.WriteAllBytes(tmp, content);
-            Retry(delegate
+            var tmp = UniqueTemp(path);
+            try
             {
-                if (File.Exists(path)) File.Replace(tmp, path, null);
-                else File.Move(tmp, path);
-            });
+                File.WriteAllBytes(tmp, content);
+                Retry(delegate
+                {
+                    if (File.Exists(path)) File.Replace(tmp, path, null);
+                    else File.Move(tmp, path);
+                });
+            }
+            finally { TryDelete(tmp); }   // gone already after a successful swap
         }
 
         public static void CopyAtomic(string src, string dest)
         {
-            var tmp = dest + TmpExt;
-            File.Copy(src, tmp, true);
-            Retry(delegate
+            var tmp = UniqueTemp(dest);
+            try
             {
-                if (File.Exists(dest)) File.Replace(tmp, dest, null);
-                else File.Move(tmp, dest);
-            });
+                File.Copy(src, tmp, true);
+                Retry(delegate
+                {
+                    if (File.Exists(dest)) File.Replace(tmp, dest, null);
+                    else File.Move(tmp, dest);
+                });
+            }
+            finally { TryDelete(tmp); }
         }
+
+        static string UniqueTemp(string path) { return path + "." + Guid.NewGuid().ToString("N").Substring(0, 12) + TmpExt; }
+
+        static void TryDelete(string path) { try { if (File.Exists(path)) File.Delete(path); } catch { } }
 
         static void Retry(Action a)
         {
@@ -581,7 +599,7 @@ namespace RuneLiteSwapper
         public Dictionary<string, LaunchOptions> Accounts { get; set; }
         // User-defined list order: account keys (character id, or file name if there's none).
         public List<string> Order { get; set; }
-        // Account keys marked "Extra secure" (Windows Hello / passphrase before use).
+        // Account keys marked "Require authentication" (Windows Hello / passphrase before use).
         public List<string> Secure { get; set; }
         // Fallback passphrase (only used when Windows Hello isn't available): PBKDF2-SHA256.
         public string PassSalt { get; set; }
@@ -596,7 +614,7 @@ namespace RuneLiteSwapper
         public long CaptureSince { get; set; }
         [ScriptIgnore] public bool Wipe { get { return WipeActive ?? true; } set { WipeActive = value; } }
         // The settings file exists but couldn't be read. Starting fresh would silently forget which accounts are
-        // Extra secure, so instead every account is treated as Extra secure and nothing is saved over the file
+        // set to Require authentication, so instead every account is treated as requiring it and nothing is saved over the file
         // until the user verifies and resets it.
         [ScriptIgnore] public bool Damaged { get; set; }
         public static string DamagedCopy { get { return Paths.AppSettings + ".damaged"; } }
@@ -1005,6 +1023,7 @@ namespace RuneLiteSwapper
 
         bool suppressSel, loadingCapture, busy;
         string lastActive;                              // fingerprint of credentials.properties last looked at by Capture
+        Border plainWarn; TextBlock plainWarnText; Button plainClearBtn;
         System.Windows.Forms.NotifyIcon tray;           // shown only briefly, to post a Windows notification
         CancellationTokenSource cts;
         AccountVM ctxItem;
@@ -1024,6 +1043,10 @@ namespace RuneLiteSwapper
             searchHint = Ui.Find<TextBlock>(win, "SearchHint");
             activeText = Ui.Find<TextBlock>(win, "ActiveText");
             activeDot = Ui.Find<System.Windows.Shapes.Ellipse>(win, "ActiveDot");
+            plainWarn = Ui.Find<Border>(win, "PlainWarn");
+            plainWarnText = Ui.Find<TextBlock>(win, "PlainWarnText");
+            plainClearBtn = Ui.Find<Button>(win, "PlainClearBtn");
+            plainClearBtn.Click += delegate { ClearPlainLogin(); };
             selText = Ui.Find<TextBlock>(win, "SelText");
             statusText = Ui.Find<TextBlock>(win, "StatusText");
             launchText = Ui.Find<TextBlock>(win, "LaunchText");
@@ -1096,7 +1119,7 @@ namespace RuneLiteSwapper
                 if (want) { SetEncrypt(true); encryptBox.IsChecked = true; return; }
                 if (items.Any(x => x.IsSecure))
                 {
-                    Dialogs.Info(win, "Extra secure accounts need encryption", "Turn off Extra secure on those accounts (🔒) first.");
+                    Dialogs.Info(win, "Accounts that require authentication need encryption", "Turn off Require authentication on those accounts (🔒) first.");
                     return;
                 }
                 if (!Dialogs.Confirm(win, "Stop encrypting saved accounts?",
@@ -1155,8 +1178,8 @@ namespace RuneLiteSwapper
             string _;
             int r = Dialogs.Show(win, "Settings couldn't be read",
                 "The swapper's settings file is damaged. Until it's reset, every account asks for verification, " +
-                "because the app can't tell which ones you marked Extra secure.\n\n" +
-                "Resetting verifies it's you, then starts fresh: launch options, order and Extra secure choices are cleared, " +
+                "because the app can't tell which ones you set to Require authentication.\n\n" +
+                "Resetting verifies it's you, then starts fresh: launch options, order and Require authentication choices are cleared, " +
                 "but saved accounts are kept. A copy of the damaged file is at " + AppSettings.DamagedCopy + ".",
                 "Verify and reset", "Not now", false, null, out _);
             if (r != 1) return;
@@ -1177,11 +1200,7 @@ namespace RuneLiteSwapper
         void SetEncrypt(bool on)
         {
             int changed = 0, failed = 0;
-            // includes previous logins (.prev), so turning encryption on never leaves a plain copy behind
-            var files = Directory.Exists(Paths.Store)
-                ? Directory.GetFiles(Paths.Store, "*" + Paths.Ext).Concat(Directory.Exists(Paths.PrevDir) ? Directory.GetFiles(Paths.PrevDir, "*" + Paths.Ext + Paths.PrevExt) : new string[0])
-                : new string[0];
-            foreach (var p in files)
+            foreach (var p in LoginFiles())
             {
                 try { if (on ? Vault.Migrate(p) : Vault.Decrypt(p)) changed++; }
                 catch { failed++; }
@@ -1192,11 +1211,35 @@ namespace RuneLiteSwapper
                 Dialogs.Info(win, "Some files couldn't be decrypted", failed + " file(s) couldn't be decrypted, so encryption stays on.");
                 on = true;
             }
-            settings.EncryptSaved = on;
+            settings.EncryptSaved = on;   // stays on even if some files failed, so every new save is encrypted
             Persist();
             Reload();
-            Toast(on ? "Saved accounts are encrypted" + (changed > 0 ? " (" + changed + " file" + (changed == 1 ? "" : "s") + " converted)" : "")
-                     : "Saved accounts are stored as plain files (" + changed + " decrypted)", failed > 0);
+            if (!on) { Toast("Saved accounts are stored as plain files (" + changed + " decrypted)"); return; }
+            // Success is only reported after checking every file, not from the count of conversions.
+            var plain = PlainLoginFiles();
+            if (plain.Count == 0)
+                Toast("Saved accounts are encrypted" + (changed > 0 ? " (" + changed + " file" + (changed == 1 ? "" : "s") + " converted)" : ""));
+            else
+            {
+                Toast("Encryption is on, but " + plain.Count + " login file" + (plain.Count == 1 ? " is" : "s are") + " still plain text", true);
+                Dialogs.Info(win, "Some logins aren't encrypted",
+                    "These files couldn't be encrypted and are still plain text:\n\n" + string.Join("\n", plain.Select(Path.GetFileName)) +
+                    "\n\nClose anything that may have them open and turn Encrypt off and on again, or delete them.");
+            }
+        }
+
+        // Every saved login and kept previous login.
+        static IEnumerable<string> LoginFiles()
+        {
+            var saved = Directory.Exists(Paths.Store) ? Directory.GetFiles(Paths.Store, "*" + Paths.Ext) : new string[0];
+            var prev = Directory.Exists(Paths.PrevDir) ? Directory.GetFiles(Paths.PrevDir, "*" + Paths.Ext + Paths.PrevExt) : new string[0];
+            return saved.Concat(prev);
+        }
+
+        // Login files that are plain text on disk, checked one by one (empty files hold nothing).
+        static List<string> PlainLoginFiles()
+        {
+            return LoginFiles().Where(p => { try { return new FileInfo(p).Length > 0 && !Vault.IsEncryptedFile(p); } catch { return false; } }).ToList();
         }
 
         // ---------------- install / update
@@ -1286,7 +1329,8 @@ namespace RuneLiteSwapper
                 Installer.Install(true);
                 Dialogs.Info(win, update ? "Updated" : "Installed",
                     "Installed to " + Installer.InstallDir + ".\n\nThe app will now restart from there. You can delete the file you downloaded.");
-                Process.Start(new ProcessStartInfo(Installer.InstalledExe) { UseShellExecute = true });
+                // --wait: the installed copy waits for this one to close (only one copy may run at a time)
+                Process.Start(new ProcessStartInfo(Installer.InstalledExe, "--wait " + Process.GetCurrentProcess().Id) { UseShellExecute = true });
                 win.Close();
             }
             catch (Exception ex) { Dialogs.Info(win, "Install failed", ex.Message); }
@@ -1390,6 +1434,13 @@ namespace RuneLiteSwapper
                     vm.IsSecure = settings.Damaged || settings.Secure.Contains(vm.Key);
                     items.Add(vm);
                 }
+                // previous logins too, so a plain one kept from before encryption was on doesn't stay plain
+                if (Encrypt && Directory.Exists(Paths.PrevDir))
+                    foreach (var p in Directory.GetFiles(Paths.PrevDir, "*" + Paths.Ext + Paths.PrevExt))
+                    {
+                        try { if (Vault.Migrate(p)) migrated++; }
+                        catch (Exception ex) { Toast("Couldn't encrypt " + Path.GetFileName(p) + ": " + ex.Message, true); }
+                    }
                 if (migrated > 0) Toast("Encrypted " + migrated + " saved account file" + (migrated == 1 ? "" : "s"));
                 if (unreadable > 0) Toast(unreadable + " saved file" + (unreadable == 1 ? " is" : "s are") + " unreadable (encrypted under another Windows user/PC?)", true);
                 // Saved order first; accounts not in it yet go to the end, alphabetically.
@@ -1470,6 +1521,43 @@ namespace RuneLiteSwapper
                 activeText.Text = "In credentials file: " + name + (saved ? "" : "  ·  not saved yet");
                 activeDot.Fill = (Brush)win.FindResource(saved ? "Success" : "Accent");
             }
+            RefreshPlainWarning(active);
+        }
+
+        // A persistent warning (not a passing status message) for as long as a login sits on disk in plain text:
+        // credentials.properties (left after a cancelled/failed launch, kept by choice, or written by Capture),
+        // or saved logins that should be encrypted but aren't.
+        void RefreshPlainWarning(Cred active)
+        {
+            var parts = new List<string>();
+            bool fileThere = File.Exists(Paths.Active) && new FileInfo(Paths.Active).Length > 0;
+            if (fileThere)
+            {
+                var who = active == null ? "a login" : (active.DisplayName.Length > 0 ? active.DisplayName : "a character") + "'s login";
+                parts.Add("credentials.properties holds " + who + " in plain text" +
+                    (capture.IsChecked == true ? " (Capture is on, so the Jagex Launcher writes it each time you play)" : "") + ".");
+            }
+            if (Encrypt)
+            {
+                int n = PlainLoginFiles().Count;
+                if (n > 0) parts.Add(n + " saved login file" + (n == 1 ? " isn't" : "s aren't") + " encrypted yet.");
+            }
+            plainWarn.Visibility = parts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            plainWarnText.Text = string.Join(" ", parts);
+            plainClearBtn.Visibility = fileThere ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        void ClearPlainLogin()
+        {
+            if (busy) { Toast("Wait for the launch to finish first", true); return; }
+            var active = Cred.TryActive();
+            bool saved = active != null && items.Any(x => x.CharacterId == active.CharacterId);
+            if (!saved && !Dialogs.Confirm(win, "Clear an unsaved login?",
+                    "credentials.properties holds a login that isn't saved in the swapper. Clearing it deletes it; " +
+                    "you'd need to capture it again from the Jagex Launcher.\n\n(Deleting doesn't securely erase the file's old contents from the disk.)",
+                    "Clear", true)) return;
+            ClearActive();
+            if (!File.Exists(Paths.Active)) Toast("credentials.properties cleared");
         }
 
         void Watch(string dir, string filter)
@@ -1659,7 +1747,7 @@ namespace RuneLiteSwapper
 
         // ---------------- extra security
 
-        // Asks for Windows Hello (or the fallback passphrase) when any of these accounts is Extra secure.
+        // Asks for Windows Hello (or the fallback passphrase) when any of these accounts is set to Require authentication.
         async Task<bool> Authorize(IEnumerable<AccountVM> accts, string action)
         {
             var locked = accts.Where(a => a.IsSecure).ToList();
@@ -1669,7 +1757,7 @@ namespace RuneLiteSwapper
             if (hello == true) return true;
             if (hello == false) { Toast("Verification cancelled", true); return false; }
 
-            // Windows Hello unavailable: fall back to the app passphrase. It can only be created when Extra secure is
+            // Windows Hello unavailable: fall back to the app passphrase. It can only be created when Require authentication is
             // turned on (EnsureUnlockMethod); offering to create one here would let anyone at the PC pick their own.
             if (string.IsNullOrEmpty(settings.PassHash))
             {
@@ -1687,14 +1775,14 @@ namespace RuneLiteSwapper
         bool CreatePassphrase()
         {
             var p = Dialogs.Secret(win, "Create a passphrase",
-                "Windows Hello isn't available, so Extra secure accounts will ask for this passphrase instead.",
+                "Windows Hello isn't available, so accounts that require authentication will ask for this passphrase instead.",
                 "Set passphrase", true, s => s.Length < 6 ? "Use at least 6 characters." : null);
             if (p == null) return false;
             Passphrase.Set(settings, p);
             return Persist();
         }
 
-        // Called when the user switches an account to Extra secure: make sure an unlock method exists.
+        // Called when the user switches an account to Require authentication: make sure an unlock method exists.
         async Task<bool> EnsureUnlockMethod()
         {
             if (await Hello.IsAvailable()) return true;
@@ -2095,8 +2183,8 @@ namespace RuneLiteSwapper
             StoreOptions(a, o);
             if (flag.Value != a.IsSecure)
             {
-                if (flag.Value && !await EnsureUnlockMethod()) { Toast("Extra secure not enabled: no unlock method", true); flag.Value = false; }
-                if (flag.Value && !Encrypt) { SetEncrypt(true); encryptBox.IsChecked = true; Toast("Encryption turned on: Extra secure needs it"); }
+                if (flag.Value && !await EnsureUnlockMethod()) { Toast("Require authentication not turned on: no unlock method", true); flag.Value = false; }
+                if (flag.Value && !Encrypt) { SetEncrypt(true); encryptBox.IsChecked = true; Toast("Encryption turned on: Require authentication needs it"); }
                 if (flag.Value) { if (!settings.Secure.Contains(a.Key)) settings.Secure.Add(a.Key); }
                 else settings.Secure.Remove(a.Key);
                 foreach (var x in items.Where(x => x.Key == a.Key)) x.IsSecure = flag.Value;
@@ -2319,6 +2407,7 @@ namespace RuneLiteSwapper
                 if (on) { settings.CaptureSince = DateTime.Now.Ticks; if (!settings.Damaged) Persist(); }
                 Toast("Capture mode " + (on ? "on" : "off"));
                 RefreshRunning();   // shows/hides the "captured since Capture on" count
+                RefreshActive();    // plain-text warning mentions Capture
             }
             catch (Exception ex)
             {
@@ -2555,10 +2644,7 @@ namespace RuneLiteSwapper
             {
                 try
                 {
-                    int w = Array.FindIndex(args, x => string.Equals(x, "--wait", StringComparison.OrdinalIgnoreCase));
-                    int pid;
-                    if (w >= 0 && w + 1 < args.Length && int.TryParse(args[w + 1], out pid))
-                        try { Process.GetProcessById(pid).WaitForExit(15000); } catch { }
+                    WaitForPid(args);
                     Installer.Install(!a.Contains("--no-desktop"));
                     if (a.Contains("--relaunch")) Process.Start(new ProcessStartInfo(Installer.InstalledExe) { UseShellExecute = false, WorkingDirectory = Installer.InstallDir });
                 }
@@ -2569,6 +2655,47 @@ namespace RuneLiteSwapper
                 return;
             }
 
+            // One copy at a time: two copies would both write credentials.properties, the saved logins and
+            // RuneLite's launcher settings, and could launch the wrong account or leave a login behind.
+            WaitForPid(args);   // handing over from the copy that just installed this one
+            var single = new Mutex(false, @"Local\RuneLiteAccountSwapper-" + Environment.UserName);
+            bool owned;
+            try { owned = single.WaitOne(TimeSpan.FromSeconds(2)); }
+            catch (AbandonedMutexException) { owned = true; }   // the previous copy crashed; we have it now
+            if (!owned) { ShowRunningCopy(); return; }
+
+            try { RunApp(); }
+            finally { single.ReleaseMutex(); single.Dispose(); }
+        }
+
+        static void WaitForPid(string[] args)
+        {
+            int w = Array.FindIndex(args, x => string.Equals(x, "--wait", StringComparison.OrdinalIgnoreCase));
+            int pid;
+            if (w >= 0 && w + 1 < args.Length && int.TryParse(args[w + 1], out pid))
+                try { Process.GetProcessById(pid).WaitForExit(15000); } catch { }
+        }
+
+        [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+        [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+        [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+
+        // Brings the copy that's already running to the front instead of starting a second one.
+        static void ShowRunningCopy()
+        {
+            var me = Process.GetCurrentProcess();
+            foreach (var p in Process.GetProcessesByName(me.ProcessName))
+            {
+                if (p.Id == me.Id || p.MainWindowHandle == IntPtr.Zero) continue;
+                if (IsIconic(p.MainWindowHandle)) ShowWindow(p.MainWindowHandle, 9);   // SW_RESTORE
+                SetForegroundWindow(p.MainWindowHandle);
+                return;
+            }
+            MessageBox.Show(AppInfo.Name + " is already running.", AppInfo.Name, MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
+        static void RunApp()
+        {
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
             app.DispatcherUnhandledException += (s, e) =>
             {
