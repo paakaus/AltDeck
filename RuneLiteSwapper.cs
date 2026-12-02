@@ -1048,7 +1048,8 @@ namespace RuneLiteSwapper
 
     // ------------------------------------------------------------------ main window
 
-    class MainController
+    // partial: a local build can add to it (see the Local* hooks); the published app has none.
+    partial class MainController
     {
         readonly Window win;
         readonly ListBox list;
@@ -1212,6 +1213,7 @@ namespace RuneLiteSwapper
             Reload();
             lastActive = ActiveStamp();   // only logins written after opening are announced
             StartLoginWatch();
+            LocalInit();
             win.Closed += delegate { if (tray != null) { tray.Visible = false; tray.Dispose(); } };
             // With "Clear after launch" on, don't leave a plain-text session lying around from earlier:
             // if credentials.properties belongs to a saved account, sync it into the encrypted copy and remove it.
@@ -1312,6 +1314,9 @@ namespace RuneLiteSwapper
                 ShowUpdateState(r);
                 if (r == null) { Toast("No releases have been published yet"); return; }
                 if (r.Version <= Updater.Norm(Version.Parse(AppInfo.Version))) { Toast("You're up to date (v" + AppInfo.Version + ")"); return; }
+                bool localHandled = false;
+                LocalUpdate(r, ref localHandled);
+                if (localHandled) return;
 
                 string _;
                 int c = Dialogs.Show(win, "Update to v" + r.Version + "?",
@@ -2384,8 +2389,16 @@ namespace RuneLiteSwapper
         // the launcher in use doesn't forward arguments, and duplicates would break RuneLite's option parser.
         void StartRuneLite()
         {
+            bool handled = false;
+            LocalStart(ref handled);
+            if (handled) return;
             Process.Start(new ProcessStartInfo(Paths.LauncherExe) { UseShellExecute = false, WorkingDirectory = Paths.LauncherDir });
         }
+
+        // Hooks for a local build's own additions. Without an implementation, the compiler removes these and their calls.
+        partial void LocalInit();
+        partial void LocalStart(ref bool handled);                      // start the client some other way
+        partial void LocalUpdate(Updater.Release r, ref bool handled);  // handle an available update instead of installing it
         static string Quote(string a) { return a.IndexOf(' ') >= 0 ? "\"" + a + "\"" : a; }
 
         // ---------------- options dialogs
