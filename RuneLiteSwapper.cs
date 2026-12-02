@@ -44,7 +44,7 @@ namespace RuneLiteSwapper
     static class AppInfo
     {
         public const string Name = "RuneLite Account Swapper";
-        public const string Version = "1.0.13";
+        public const string Version = "1.0.14";
     }
 
     // ------------------------------------------------------------------ updates (GitHub releases)
