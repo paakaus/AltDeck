@@ -44,7 +44,7 @@ namespace RuneLiteSwapper
     static class AppInfo
     {
         public const string Name = "RuneLite Account Swapper";
-        public const string Version = "1.0.15";
+        public const string Version = "1.0.16";
     }
 
     // ------------------------------------------------------------------ updates (GitHub releases)
@@ -629,6 +629,11 @@ namespace RuneLiteSwapper
         // Where the window was and how big, when it was last closed (null = default: centred, fits the list).
         public WindowPlace Placement { get; set; }
         [ScriptIgnore] public bool Wipe { get { return WipeActive ?? true; } set { WipeActive = value; } }
+        // Which game launches start: "rs3" = RuneScape 3 (official client); anything else = Old School via RuneLite.
+        public string Game { get; set; }
+        // RuneScape.exe chosen by hand, when it couldn't be found automatically.
+        public string Rs3Exe { get; set; }
+        [ScriptIgnore] public bool IsRs3 { get { return Game == "rs3"; } }
         // The settings file exists but couldn't be read. Starting fresh would silently forget which accounts are
         // set to Require authentication, so instead every account is treated as requiring it and nothing is saved over the file
         // until the user verifies and resets it.
@@ -673,16 +678,26 @@ namespace RuneLiteSwapper
             {
                 Directory.CreateDirectory(Paths.AppDir);
                 var json = new JavaScriptSerializer().Serialize(this);
-                try { Files.WriteAtomic(Paths.AppSettings, json); }
-                catch (Exception)
+                // Delete + move instead of File.Replace: the new contents go to the temp file first, so if that's
+                // interrupted, Load() recovers from the temp file. (Keeps EFS encryption, which File.Replace refuses.)
+                Action swap = delegate
                 {
-                    // e.g. an EFS-encrypted settings file that can't be replaced. The new contents are already in the
-                    // temp file, so swap it in; if that's interrupted, Load() recovers from the temp file.
                     var tmp = Paths.AppSettings + Files.TmpExt;
                     if (!File.Exists(tmp)) File.WriteAllText(tmp, json);
                     if (File.Exists(Paths.AppSettings)) File.Delete(Paths.AppSettings);
                     try { File.Move(tmp, Paths.AppSettings); }
                     catch (Exception) { File.WriteAllText(Paths.AppSettings, json); try { File.Delete(tmp); } catch { } }
+                };
+                // An EFS-encrypted settings file (e.g. in an encrypted AppData folder) always refuses File.Replace,
+                // and trying first cost ~0.65 s of retries on every save, so go straight to the swap.
+                bool efs = false;
+                try { efs = File.Exists(Paths.AppSettings) && (File.GetAttributes(Paths.AppSettings) & FileAttributes.Encrypted) != 0; }
+                catch { }
+                if (efs) swap();
+                else
+                {
+                    try { Files.WriteAtomic(Paths.AppSettings, json); }
+                    catch (Exception) { swap(); }
                 }
                 return null;
             }
@@ -914,6 +929,159 @@ namespace RuneLiteSwapper
         }
     }
 
+    // ------------------------------------------------------------------ RuneScape 3 (official client)
+
+    // The Jagex Launcher starts RS3 by running RuneScape.exe (no arguments) with the login in the same five
+    // JX_ environment variables RuneLite uses; RuneScape.exe fetches the game config and starts rs2client.exe,
+    // which inherits them. A Jagex account's character id is shared by both games, so a saved OSRS login
+    // starts RS3 too while its session is still active. Nothing is written to disk.
+    static class Rs3
+    {
+        public static readonly string[] Names = { "JX_SESSION_ID", "JX_CHARACTER_ID", "JX_DISPLAY_NAME", "JX_ACCESS_TOKEN", "JX_REFRESH_TOKEN" };
+
+        public static string FindExe(string saved)
+        {
+            if (!string.IsNullOrEmpty(saved) && File.Exists(saved)) return saved;
+            var hives = new[] { Microsoft.Win32.RegistryHive.LocalMachine, Microsoft.Win32.RegistryHive.CurrentUser };
+            var views = new[] { Microsoft.Win32.RegistryView.Registry64, Microsoft.Win32.RegistryView.Registry32 };
+            foreach (var hive in hives)
+                foreach (var view in views)
+                {
+                    var p = FromKey(hive, view, @"Software\Jagex\JagexLauncher\RuneScape", "RuneScape.exe");
+                    if (p == null) p = FromKey(hive, view, @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Jagex Launcher", @"Games\RuneScape\RuneScape.exe");
+                    if (p != null) return p;
+                }
+            return null;
+        }
+
+        static string FromKey(Microsoft.Win32.RegistryHive hive, Microsoft.Win32.RegistryView view, string key, string rel)
+        {
+            try
+            {
+                using (var b = Microsoft.Win32.RegistryKey.OpenBaseKey(hive, view))
+                using (var k = b.OpenSubKey(key))
+                {
+                    var loc = k == null ? null : k.GetValue("InstallLocation") as string;
+                    if (string.IsNullOrEmpty(loc)) return null;
+                    var p = Path.Combine(loc.Trim('"'), rel);
+                    return File.Exists(p) ? p : null;
+                }
+            }
+            catch { return null; }
+        }
+
+        public static void Start(string exe, Dictionary<string, string> login)
+        {
+            var psi = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) };
+            foreach (var n in Names)
+            {
+                string v;
+                psi.EnvironmentVariables[n] = login.TryGetValue(n, out v) ? v : "";
+            }
+            Process.Start(psi).Dispose();
+        }
+
+        // Open RS3 clients: process id -> the character id they were started with (null if unreadable).
+        // Read from each client's own environment, so clients started by the Jagex Launcher are matched too.
+        static readonly Dictionary<int, string> cache = new Dictionary<int, string>();
+        public static Dictionary<int, string> Clients()
+        {
+            var res = new Dictionary<int, string>();
+            foreach (var p in Process.GetProcessesByName("rs2client"))
+            {
+                using (p)
+                {
+                    string id;
+                    if (!cache.TryGetValue(p.Id, out id)) { id = EnvVar(p.Id, "JX_CHARACTER_ID"); cache[p.Id] = id; }
+                    res[p.Id] = id;
+                }
+            }
+            foreach (var gone in cache.Keys.Where(k => !res.ContainsKey(k)).ToList()) cache.Remove(gone);
+            return res;
+        }
+
+        public static bool HasWindow(int pid)
+        {
+            try { using (var p = Process.GetProcessById(pid)) return p.MainWindowHandle != IntPtr.Zero; } catch { return false; }
+        }
+
+        [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+        [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll")] static extern bool ReadProcessMemory(IntPtr h, IntPtr addr, byte[] buf, IntPtr size, out IntPtr read);
+        [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(IntPtr h, int cls, ref Pbi pbi, int len, out int ret);
+        [StructLayout(LayoutKind.Sequential)] struct Pbi { public IntPtr R1, Peb, R2a, R2b, Pid, R3; }
+
+        static IntPtr ReadPtr(IntPtr h, IntPtr a)
+        {
+            var b = new byte[8];
+            IntPtr r;
+            if (!ReadProcessMemory(h, a, b, (IntPtr)8, out r)) return IntPtr.Zero;
+            return (IntPtr)BitConverter.ToInt64(b, 0);
+        }
+
+        // One variable from another (64-bit) process's environment block: PEB -> process parameters -> environment.
+        static string EnvVar(int pid, string name)
+        {
+            if (IntPtr.Size != 8) return null;
+            var h = OpenProcess(0x0410, false, pid);   // query information + read memory
+            if (h == IntPtr.Zero) return null;
+            try
+            {
+                var pbi = new Pbi();
+                int ret;
+                if (NtQueryInformationProcess(h, 0, ref pbi, Marshal.SizeOf(pbi), out ret) != 0) return null;
+                var pp = ReadPtr(h, pbi.Peb + 0x20);
+                if (pp == IntPtr.Zero) return null;
+                var env = ReadPtr(h, pp + 0x80);
+                var sz = new byte[8];
+                IntPtr r;
+                ReadProcessMemory(h, pp + 0x3F0, sz, (IntPtr)8, out r);
+                long size = BitConverter.ToInt64(sz, 0);
+                if (size <= 0 || size > (1 << 20)) size = 65536;
+                var buf = new byte[size];
+                ReadProcessMemory(h, env, buf, (IntPtr)size, out r);
+                var text = Encoding.Unicode.GetString(buf, 0, (int)r & ~1);
+                foreach (var kv in text.Split('\0'))
+                    if (kv.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase)) return kv.Substring(name.Length + 1);
+                return null;
+            }
+            catch { return null; }
+            finally { CloseHandle(h); }
+        }
+    }
+
+    // ------------------------------------------------------------------ colour themes (one per game)
+
+    // The palette brushes are DynamicResources, so replacing them in a window's resources recolours it live.
+    static class Theme
+    {
+        public static bool Rs3;
+        static readonly string[][] OsrsPal =
+        {
+            new[] { "Bg", "#18140F" }, new[] { "Surface", "#221C15" }, new[] { "Surface2", "#2D251C" }, new[] { "SurfaceHover", "#29221A" },
+            new[] { "Line", "#3B3126" }, new[] { "Accent", "#E3A93F" }, new[] { "AccentSoft", "#1AE3A93F" }, new[] { "AccentText", "#1C1307" },
+        };
+        static readonly string[][] Rs3Pal =
+        {
+            new[] { "Bg", "#12161B" }, new[] { "Surface", "#1A2028" }, new[] { "Surface2", "#232B35" }, new[] { "SurfaceHover", "#202832" },
+            new[] { "Line", "#2E3845" }, new[] { "Accent", "#4FC3C7" }, new[] { "AccentSoft", "#1A4FC3C7" }, new[] { "AccentText", "#061A1B" },
+        };
+
+        public static Color Bg { get { return Parse((Rs3 ? Rs3Pal : OsrsPal)[0][1]); } }
+        static Color Parse(string s) { return (Color)ColorConverter.ConvertFromString(s); }
+
+        public static void Apply(Window w)
+        {
+            foreach (var kv in Rs3 ? Rs3Pal : OsrsPal)
+            {
+                var b = new SolidColorBrush(Parse(kv[1]));
+                b.Freeze();
+                w.Resources[kv[0]] = b;
+            }
+            Ui.Caption(w);
+        }
+    }
+
     // ------------------------------------------------------------------ UI plumbing
 
     static class Ui
@@ -944,6 +1112,7 @@ namespace RuneLiteSwapper
                 }
             }
             w.Icon = icon;
+            Theme.Apply(w);
             w.SourceInitialized += delegate { DarkChrome(w); };
             return w;
         }
@@ -953,7 +1122,16 @@ namespace RuneLiteSwapper
             var h = new WindowInteropHelper(w).Handle;
             int on = 1;
             if (DwmSetWindowAttribute(h, 20, ref on, 4) != 0) DwmSetWindowAttribute(h, 19, ref on, 4);
-            int caption = 0x001A1717; // #17171A as COLORREF (BGR), Windows 11+
+            Caption(w);
+        }
+
+        // Title bar in the theme's background colour (Windows 11+; ignored elsewhere).
+        public static void Caption(Window w)
+        {
+            var h = new WindowInteropHelper(w).Handle;
+            if (h == IntPtr.Zero) return;
+            var c = Theme.Bg;
+            int caption = c.R | (c.G << 8) | (c.B << 16);   // COLORREF is BGR
             DwmSetWindowAttribute(h, 35, ref caption, 4);
         }
 
@@ -1062,6 +1240,7 @@ namespace RuneLiteSwapper
         readonly FrameworkElement emptyPanel, progressPanel;
         readonly ProgressBar progress;
         readonly CheckBox capture;
+        RadioButton osrsTab, rs3Tab;
         readonly ICollectionView view;
 
         readonly ObservableCollection<AccountVM> items = new ObservableCollection<AccountVM>();
@@ -1084,6 +1263,7 @@ namespace RuneLiteSwapper
             Directory.CreateDirectory(Paths.Store);
             Paths.MovePrevFiles();
             Files.CleanupTemp(Paths.Store, Paths.PrevDir, Paths.RuneLiteDir, Paths.ProfilesDir, Paths.AppDir);
+            Theme.Rs3 = settings.IsRs3;
             win = Ui.Load("MainWindow.xaml");
 
             list = Ui.Find<ListBox>(win, "List");
@@ -1186,6 +1366,7 @@ namespace RuneLiteSwapper
             wipeBox.IsChecked = settings.Wipe;
             wipeBox.Checked += delegate { settings.Wipe = true; Persist(); if (Cred.TryActive() != null && items.Any(x => x.IsActive)) ClearActive(); Toast("credentials.properties will be cleared after each launch"); };
             wipeBox.Unchecked += delegate { settings.Wipe = false; Persist(); Toast("credentials.properties will be kept after launch"); };
+            SetupGame();
 
             reloadTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
             reloadTimer.Tick += delegate { reloadTimer.Stop(); Reload(); UpdateFromCapture(); };
@@ -1446,8 +1627,118 @@ namespace RuneLiteSwapper
             UpdateLaunchButton();
         }
 
+        // ---------------- game switch (Old School via RuneLite / RuneScape 3)
+
+        void SetupGame()
+        {
+            osrsTab = Ui.Find<RadioButton>(win, "OsrsTab");
+            rs3Tab = Ui.Find<RadioButton>(win, "Rs3Tab");
+            (settings.IsRs3 ? rs3Tab : osrsTab).IsChecked = true;
+            osrsTab.Checked += delegate { SetGame(false); };
+            rs3Tab.Checked += delegate { SetGame(true); };
+            ApplyGame();
+        }
+
+        void SetGame(bool rs3)
+        {
+            if (settings.IsRs3 == rs3) return;
+            settings.Game = rs3 ? "rs3" : null;
+            Persist();
+            ApplyGame();
+            Toast(rs3 ? "RuneScape 3: launches start the RuneScape client" : "Old School: launches start RuneLite");
+        }
+
+        // Recolours the window and hides what only applies to RuneLite while RS3 is selected.
+        void ApplyGame()
+        {
+            bool rs3 = settings.IsRs3;
+            Theme.Rs3 = rs3;
+            Theme.Apply(win);
+            var vis = rs3 ? Visibility.Collapsed : Visibility.Visible;
+            capture.Visibility = vis;
+            Ui.Find<FrameworkElement>(win, "WipeBox").Visibility = vis;
+            Ui.Find<FrameworkElement>(win, "DefaultsLine").Visibility = vis;
+            Ui.Find<FrameworkElement>(win, "DefaultsRow").Visibility = vis;
+            foreach (var a in items) a.Summary = AccountSummary(a);
+            RefreshRunning();
+            UpdateLaunchButton();
+        }
+
+        async Task LaunchRs3(List<AccountVM> accts)
+        {
+            var exe = Rs3.FindExe(settings.Rs3Exe);
+            if (exe == null)
+            {
+                var dlg = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "Find RuneScape.exe (in the Jagex Launcher's Games\\RuneScape folder)",
+                    Filter = "RuneScape.exe|RuneScape.exe",
+                };
+                if (dlg.ShowDialog(win) != true) return;
+                exe = dlg.FileName;
+                settings.Rs3Exe = exe;
+                Persist();
+            }
+
+            busy = true;
+            cts = new CancellationTokenSource();
+            var token = cts.Token;
+            progressPanel.Visibility = Visibility.Visible;
+            progress.Value = 0;
+            UpdateLaunchButton();
+            int launched = 0;
+            try
+            {
+                // One at a time: each waits for its client window, and is checked to be on the right character
+                // (read back from the client's own environment, since RS3's window title has no name).
+                for (int i = 0; i < accts.Count; i++)
+                {
+                    var a = accts[i];
+                    string of = accts.Count > 1 ? "  (" + (i + 1) + " of " + accts.Count + ")" : "";
+                    progressText.Text = "Launching " + a.Name + of;
+                    progressSub.Text = "Starting RuneScape…";
+                    progress.Value = (double)i / accts.Count;
+
+                    var login = Props.ParseText(Vault.ReadText(a.Path));
+                    var before = new HashSet<int>(Rs3.Clients().Keys);
+                    Rs3.Start(exe, login);
+                    launched++;
+
+                    int pid = 0;
+                    var sw = Stopwatch.StartNew();
+                    while (pid == 0 && sw.Elapsed.TotalSeconds < ClientTimeoutSeconds)
+                    {
+                        await Task.Delay(500, token);
+                        foreach (var kv in Rs3.Clients())
+                            if (!before.Contains(kv.Key) && Rs3.HasWindow(kv.Key)) { pid = kv.Key; break; }
+                        progressSub.Text = "Waiting for the RuneScape window… " + (int)sw.Elapsed.TotalSeconds + "s";
+                        progress.Value = (i + Math.Min(0.95, sw.Elapsed.TotalSeconds / 15.0)) / accts.Count;
+                    }
+                    if (pid == 0)
+                        throw new Exception(a.Name + "'s RuneScape window didn't appear within " + ClientTimeoutSeconds + "s, so I stopped");
+                    string got;
+                    if (Rs3.Clients().TryGetValue(pid, out got) && got != null && a.CharacterId.Length > 0 && got != a.CharacterId)
+                        throw new Exception("RuneScape opened on a different character than " + a.Name + "; stopped");
+                    RefreshRunning();
+                }
+                progress.Value = 1;
+                // Whether Jagex accepts the saved session only shows in the client itself.
+                Toast(accts.Count > 1 ? "Started RuneScape for " + launched + " accounts" : "Started RuneScape for " + accts[0].Name);
+            }
+            catch (OperationCanceledException) { Toast("Cancelled after " + launched + " of " + accts.Count); }
+            catch (Exception ex) { Toast("Launch failed: " + ex.Message, true); }
+            finally
+            {
+                busy = false;
+                progressPanel.Visibility = Visibility.Collapsed;
+                UpdateLaunchButton();
+                RefreshRunning();
+            }
+        }
+
         void UpdateLaunchButton()
         {
+            if (osrsTab != null) { osrsTab.IsEnabled = !busy; rs3Tab.IsEnabled = !busy; }
             launchBtn.IsEnabled = !busy && selOrder.Count > 0;
             launchText.Text = selOrder.Count > 1 ? "Launch " + selOrder.Count + " accounts" : "Launch";
             if (editSelBtn != null)
@@ -1532,13 +1823,16 @@ namespace RuneLiteSwapper
         void RefreshRunning()
         {
             const string prefix = "RuneLite - ";
+            bool rs3 = settings.IsRs3;
+            // RuneLite: counted by display name from "RuneLite - <character>" titles. RS3: by character id,
+            // read from each rs2client's environment (its window title has no name).
             var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                foreach (var title in Win32.RuneLiteWindows().Values)
+                var keys = rs3 ? Rs3.Clients().Where(kv => kv.Value != null && Rs3.HasWindow(kv.Key)).Select(kv => kv.Value)
+                               : Win32.RuneLiteWindows().Values.Where(t => t.StartsWith(prefix)).Select(t => t.Substring(prefix.Length).Trim());
+                foreach (var n in keys)
                 {
-                    if (!title.StartsWith(prefix)) continue;
-                    var n = title.Substring(prefix.Length).Trim();
                     int c;
                     counts[n] = counts.TryGetValue(n, out c) ? c + 1 : 1;
                 }
@@ -1547,12 +1841,13 @@ namespace RuneLiteSwapper
             foreach (var a in items)
             {
                 int c;
-                if (counts != null) a.RunningCount = !string.IsNullOrEmpty(a.DisplayName) && counts.TryGetValue(a.DisplayName, out c) ? c : 0;
+                var key = rs3 ? a.CharacterId : a.DisplayName;
+                if (counts != null) a.RunningCount = !string.IsNullOrEmpty(key) && counts.TryGetValue(key, out c) ? c : 0;
                 a.RefreshWhen();
             }
             // While Capture is on, logins saved since it was turned on are "done": green date + a count,
             // so it's clear how many accounts are left to play through. (Unknown start: since midnight.)
-            bool capturing = capture.IsChecked == true;
+            bool capturing = !rs3 && capture.IsChecked == true;
             var since = settings.CaptureSince > 0 ? new DateTime(settings.CaptureSince) : DateTime.Today;
             foreach (var a in items) a.IsFresh = capturing && a.Modified >= since;
             int total = items.Count(a => a.IsRunning);
@@ -1568,7 +1863,7 @@ namespace RuneLiteSwapper
         string AccountSummary(AccountVM a)
         {
             var own = settings.For(a.CharacterId);
-            return own.IsEmpty ? "" : Fmt.Summary(settings.Effective(a.CharacterId), false);
+            return own.IsEmpty || settings.IsRs3 ? "" : Fmt.Summary(settings.Effective(a.CharacterId), false);   // RuneLite options
         }
 
         void RefreshActive()
@@ -2339,7 +2634,7 @@ namespace RuneLiteSwapper
         async void Launch(List<AccountVM> accts)
         {
             if (busy || accts.Count == 0) return;
-            if (!File.Exists(Paths.LauncherExe)) { Dialogs.Info(win, "RuneLite not found", "Expected it at " + Paths.LauncherExe); return; }
+            if (!settings.IsRs3 && !File.Exists(Paths.LauncherExe)) { Dialogs.Info(win, "RuneLite not found", "Expected it at " + Paths.LauncherExe); return; }
             foreach (var a in accts)
             {
                 string why;
@@ -2347,6 +2642,7 @@ namespace RuneLiteSwapper
             }
             if (!await Authorize(accts, "Launch")) return;
             if (busy) return;
+            if (settings.IsRs3) { await LaunchRs3(accts); return; }   // no credentials.properties involved
 
             var active = Cred.TryActive();
             if (active != null && !items.Any(i => i.CharacterId == active.CharacterId))

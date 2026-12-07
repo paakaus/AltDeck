@@ -52,6 +52,11 @@ Everyday use
   Resize or move it and it reopens the same way next time.
 - Drag the handle on the left of a row to reorder. Alt+Up/Down also works.
 - Type in the search box to filter; the x at its right end (or Esc) clears it.
+- The two banners at the top choose the game. Old School launches RuneLite as
+  above. RuneScape 3 launches the official RuneScape client (installed by the
+  Jagex Launcher) straight into the saved character: a Jagex account's saved
+  login works for both games while its session is active. RS3 launches don't use
+  credentials.properties, and RuneLite-only settings are hidden while RS3 is on.
 - The gear on a row: rename, RuneLite profile, default world, client scale, extra
   arguments, and "Require authentication".
 - Select several accounts and press "Edit N" to change them all at once.
