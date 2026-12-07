@@ -75,11 +75,15 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <Grid Grid.ColumnSpan="2">
-                <TextBox x:Name="Search" Padding="28,5,8,5" FontSize="12.5"/>
+                <TextBox x:Name="Search" Padding="28,5,34,5" FontSize="12.5"/>
                 <TextBlock Text="&#xE721;" FontFamily="{StaticResource Icons}" FontSize="11.5" Foreground="{StaticResource Muted2}"
                            Margin="10,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
                 <TextBlock x:Name="SearchHint" Text="Search" Foreground="{StaticResource Muted2}" FontSize="12.5"
                            Margin="30,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                <!-- shown while there's search text; clears it (Esc in the box does the same) -->
+                <Button x:Name="SearchClear" Style="{StaticResource IconButton}" Width="28" Height="26" FontSize="14"
+                        HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,3,0" Content="&#xE711;"
+                        Visibility="Collapsed" Focusable="False" ToolTip="Clear search (Esc)" AutomationProperties.Name="Clear search"/>
             </Grid>
             <!-- counts on their own line under the search box, so neither squeezes the other -->
             <TextBlock x:Name="SelText" Grid.Row="1" Foreground="{StaticResource Muted}" FontSize="12" VerticalAlignment="Center"

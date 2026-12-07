@@ -37,6 +37,11 @@ Saving your accounts (first time)
    ("3 of 18 captured"), so you can see which are left.
 4. Repeat for each character. Turn Capture mode off when you're done.
 
+Already have credentials files? Drag them (or a folder of them) from Explorer onto
+the swapper to add them. A login for a character that's already saved replaces it
+only if the dropped file is newer (the old one is kept: right-click > Restore
+previous login). Files that aren't credentials are listed and skipped.
+
 
 Everyday use
 ------------
@@ -46,6 +51,7 @@ Everyday use
 - The window grows with your list up to about 12 accounts, then the list scrolls.
   Resize or move it and it reopens the same way next time.
 - Drag the handle on the left of a row to reorder. Alt+Up/Down also works.
+- Type in the search box to filter; the x at its right end (or Esc) clears it.
 - The gear on a row: rename, RuneLite profile, default world, client scale, extra
   arguments, and "Require authentication".
 - Select several accounts and press "Edit N" to change them all at once.

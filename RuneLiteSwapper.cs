@@ -44,7 +44,7 @@ namespace RuneLiteSwapper
     static class AppInfo
     {
         public const string Name = "RuneLite Account Swapper";
-        public const string Version = "1.0.14";
+        public const string Version = "1.0.15";
     }
 
     // ------------------------------------------------------------------ updates (GitHub releases)
@@ -1114,12 +1114,16 @@ namespace RuneLiteSwapper
             view = CollectionViewSource.GetDefaultView(items);
             view.Filter = o => Matches((AccountVM)o);
 
+            var searchClear = Ui.Find<Button>(win, "SearchClear");
             search.TextChanged += delegate
             {
                 searchHint.Visibility = search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                searchClear.Visibility = search.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
                 view.Refresh();
                 UpdateEmpty();
             };
+            searchClear.Click += delegate { search.Clear(); search.Focus(); };
+            search.PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape && search.Text.Length > 0) { search.Clear(); e.Handled = true; } };
 
             list.SelectionChanged += OnSelectionChanged;
             list.MouseDoubleClick += (s, e) =>
@@ -1133,6 +1137,7 @@ namespace RuneLiteSwapper
             list.KeyDown += OnListKey;
             BuildContextMenu();
             SetupDragDrop();
+            SetupFileDrop();
 
             Ui.Find<Button>(win, "SaveBtn").Click += delegate { SaveCurrent(); };
             Ui.Find<Button>(win, "FolderBtn").Click += delegate { Process.Start("explorer.exe", "\"" + Paths.Store + "\""); };
@@ -1795,6 +1800,113 @@ namespace RuneLiteSwapper
             if (list.IsMouseCaptured) list.ReleaseMouseCapture();
             if (wasDragging && save && item != null && items.IndexOf(item) != dragStartIndex) SaveOrder();
         }
+        // Credential files (or a folder of them) dropped from Explorer are added to the accounts folder,
+        // stored encrypted or plain like everything else. Handled on the window's Preview events so the
+        // search box doesn't refuse the drop.
+        void SetupFileDrop()
+        {
+            win.AllowDrop = true;
+            DragEventHandler over = (s, e) =>
+            {
+                e.Effects = !busy && e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None;
+                e.Handled = true;
+            };
+            win.PreviewDragEnter += over;
+            win.PreviewDragOver += over;
+            win.PreviewDrop += (s, e) =>
+            {
+                e.Handled = true;
+                if (busy || !e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+                var paths = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (paths == null || paths.Length == 0) return;
+                win.Activate();
+                // let Explorer finish the drag before any dialog shows
+                win.Dispatcher.BeginInvoke(new Action(() => ImportFiles(paths)), DispatcherPriority.Background);
+            };
+        }
+
+        void ImportFiles(IEnumerable<string> dropped)
+        {
+            var files = new List<string>();
+            foreach (var p in dropped)
+            {
+                try
+                {
+                    if (Directory.Exists(p)) files.AddRange(Directory.GetFiles(p, "*" + Paths.Ext));
+                    else if (File.Exists(p)) files.Add(p);
+                }
+                catch { }
+            }
+            var added = new List<string>();
+            var updated = new List<string>();
+            var problems = new List<string>();
+            int same = 0, older = 0;
+            var batch = new Dictionary<string, string>();   // character id -> file added in this drop
+            foreach (var f in files.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var label = Path.GetFileName(f);
+                try
+                {
+                    if (new FileInfo(f).Length > 64 * 1024) { problems.Add(label + ": too large to be a credentials file"); continue; }
+                    string why;
+                    if (!Cred.IsValid(f, out why)) { problems.Add(label + ": " + why); continue; }
+                    var c = Cred.Load(f);
+                    var plain = Vault.Read(f);
+                    var droppedAt = File.GetLastWriteTime(f);
+
+                    var saved = items.Where(x => x.CharacterId == c.CharacterId).Select(x => new { x.Name, x.Path }).ToList();
+                    string inBatch;
+                    if (batch.TryGetValue(c.CharacterId, out inBatch)) saved.Add(new { Name = Path.GetFileNameWithoutExtension(inBatch).Substring(Paths.Prefix.Length), Path = inBatch });
+                    if (saved.Count > 0)
+                    {
+                        foreach (var a in saved)
+                        {
+                            if (string.Equals(Path.GetFullPath(a.Path), Path.GetFullPath(f), StringComparison.OrdinalIgnoreCase)) { same++; continue; }
+                            byte[] cur;
+                            try { cur = Vault.Read(a.Path); } catch { cur = null; }
+                            if (cur != null && cur.SequenceEqual(plain)) { same++; continue; }
+                            // an older file doesn't replace a newer saved login
+                            if (cur != null && droppedAt < File.GetLastWriteTime(a.Path)) { older++; continue; }
+                            Directory.CreateDirectory(Paths.PrevDir);
+                            Files.CopyAtomic(a.Path, Paths.PrevOf(a.Path));   // old login kept: Restore previous login
+                            File.SetLastWriteTime(Paths.PrevOf(a.Path), File.GetLastWriteTime(a.Path));
+                            Vault.Store(a.Path, plain, Encrypt);
+                            updated.Add(a.Name);
+                        }
+                        continue;
+                    }
+
+                    // Name: "credentials-NAME.properties" -> NAME; "credentials.properties" -> the character's name; else the file name.
+                    var fn = Path.GetFileNameWithoutExtension(f);
+                    var name = fn.StartsWith(Paths.Prefix, StringComparison.OrdinalIgnoreCase) ? fn.Substring(Paths.Prefix.Length)
+                             : fn.Equals("credentials", StringComparison.OrdinalIgnoreCase) ? c.DisplayName : fn;
+                    name = Clean(name);
+                    if (name.Length == 0) name = Clean(c.DisplayName);
+                    if (name.Length == 0) name = "Account";
+                    var dest = Path.Combine(Paths.Store, Paths.Prefix + name + Paths.Ext);
+                    for (int n = 2; File.Exists(dest); n++)
+                        dest = Path.Combine(Paths.Store, Paths.Prefix + name + " (" + n + ")" + Paths.Ext);
+                    Directory.CreateDirectory(Paths.Store);
+                    Vault.Store(dest, plain, Encrypt);
+                    batch[c.CharacterId] = dest;
+                    added.Add(Path.GetFileNameWithoutExtension(dest).Substring(Paths.Prefix.Length));
+                }
+                catch (Exception ex) { problems.Add(label + ": " + ex.Message); }
+            }
+            if (added.Count + updated.Count > 0) Reload();
+
+            var parts = new List<string>();
+            if (added.Count > 0) parts.Add("Added " + string.Join(", ", added));
+            if (updated.Count > 0) parts.Add("Updated " + string.Join(", ", updated) + " (old login kept: right-click > Restore previous login)");
+            if (same > 0) parts.Add(same + " already saved");
+            if (older > 0) parts.Add(older + " skipped (older than the saved login)");
+            if (parts.Count > 0) Toast(string.Join("  ·  ", parts), false, added.Count + updated.Count > 0);
+            else if (files.Count == 0) Toast("Nothing to add: drop credentials .properties files", true);
+            if (problems.Count > 0)
+                Dialogs.Info(win, problems.Count == 1 ? "A file wasn't added" : problems.Count + " files weren't added",
+                    string.Join("\n", problems.Take(12)) + (problems.Count > 12 ? "\n…and " + (problems.Count - 12) + " more" : ""));
+        }
+
         static T FindChild<T>(DependencyObject parent) where T : DependencyObject
         {
             for (int i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
