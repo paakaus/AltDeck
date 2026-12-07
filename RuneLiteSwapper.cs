@@ -44,7 +44,7 @@ namespace RuneLiteSwapper
     static class AppInfo
     {
         public const string Name = "AltDeck";
-        public const string Version = "1.0.17";
+        public const string Version = "1.0.18";
     }
 
     // ------------------------------------------------------------------ updates (GitHub releases)
@@ -54,13 +54,9 @@ namespace RuneLiteSwapper
     static class Updater
     {
         public const string Repo = "paakaus/AltDeck";
-        // The repo's name before the AltDeck rename; GitHub redirects it, so links under it are still accepted.
-        const string OldRepo = "paakaus/RuneLite-Credential-Swapper";
         static bool FromRepo(string url, string path)
         {
-            foreach (var r in new[] { Repo, OldRepo })
-                if (url.StartsWith("https://github.com/" + r + path, StringComparison.OrdinalIgnoreCase)) return true;
-            return false;
+            return url.StartsWith("https://github.com/" + Repo + path, StringComparison.OrdinalIgnoreCase);
         }
         public const string TempPrefix = "RuneLiteSwapper-update-";
         public static string ReleasesPage { get { return "https://github.com/" + Repo + "/releases/latest"; } }
@@ -186,6 +182,20 @@ namespace RuneLiteSwapper
         // accounts\credentials-X.properties  ->  accounts\previous\credentials-X.properties.prev
         public static string PrevOf(string accountPath) { return Path.Combine(PrevDir, Path.GetFileName(accountPath) + PrevExt); }
 
+        // A previous login is a working session too, so it isn't kept forever: deleted this many days after it was replaced.
+        public const int PrevKeepDays = 14;
+
+        public static void PrunePrevFiles()
+        {
+            try
+            {
+                if (!Directory.Exists(PrevDir)) return;
+                foreach (var f in Directory.GetFiles(PrevDir, "*" + Ext + PrevExt))
+                    try { if (DateTime.Now - File.GetCreationTime(f) > TimeSpan.FromDays(PrevKeepDays)) File.Delete(f); } catch { }
+            }
+            catch { }
+        }
+
         // Versions before 1.0.9 kept previous logins next to the accounts; move them into the previous folder.
         public static void MovePrevFiles()
         {
@@ -223,6 +233,21 @@ namespace RuneLiteSwapper
                 d[line.Substring(0, i).Trim()] = Unescape(line.Substring(i + 1).Trim());
             }
             return d;
+        }
+
+        // Keys set on more than one line (the last one would silently win in ParseText).
+        public static IEnumerable<string> DuplicateKeys(string text)
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var raw in text.Split('\n'))
+            {
+                var line = raw.Trim();
+                if (line.Length == 0 || line[0] == '#' || line[0] == '!') continue;
+                int i = line.IndexOf('=');
+                if (i < 0) continue;
+                var k = line.Substring(0, i).Trim();
+                if (!seen.Add(k)) yield return k;
+            }
         }
 
         static string Unescape(string s)
@@ -276,6 +301,14 @@ namespace RuneLiteSwapper
                 }
                 catch { }
             }
+        }
+
+        public static List<string> Leftovers(params string[] dirs)
+        {
+            var res = new List<string>();
+            foreach (var d in dirs)
+                try { if (Directory.Exists(d)) res.AddRange(Directory.GetFiles(d, "*" + TmpExt)); } catch { }
+            return res;
         }
 
         // Fixed temp name on purpose: AppSettings.Load recovers settings.json from it after an interrupted save.
@@ -507,10 +540,17 @@ namespace RuneLiteSwapper
             if (!File.Exists(path)) { why = "file not found"; return false; }
             if (new FileInfo(path).Length == 0) { why = "file is empty"; return false; }
             Dictionary<string, string> d;
-            try { d = Props.ParseText(Vault.ReadText(path)); }
+            string text;
+            try { text = Vault.ReadText(path); d = Props.ParseText(text); }
             catch (System.Security.Cryptography.CryptographicException) { why = "it can't be decrypted (saved under a different Windows user or PC)"; return false; }
             if (!d.ContainsKey("JX_SESSION_ID") || !d.ContainsKey("JX_CHARACTER_ID"))
             { why = "it's missing JX_SESSION_ID / JX_CHARACTER_ID"; return false; }
+            var dup = Props.DuplicateKeys(text).FirstOrDefault(k => k.StartsWith("JX_", StringComparison.OrdinalIgnoreCase));
+            if (dup != null) { why = "it sets " + dup + " more than once"; return false; }
+            if (!System.Text.RegularExpressions.Regex.IsMatch(d["JX_CHARACTER_ID"], @"^\d{1,32}$"))
+            { why = "JX_CHARACTER_ID isn't a character number"; return false; }
+            if (!System.Text.RegularExpressions.Regex.IsMatch(d["JX_SESSION_ID"], @"^[A-Za-z0-9_\-\.]{8,512}$"))
+            { why = "JX_SESSION_ID is empty or not a session id"; return false; }
             return true;
         }
 
@@ -625,7 +665,7 @@ namespace RuneLiteSwapper
         public string PassHash { get; set; }
         // Empty credentials.properties once a launched client has read it (default on).
         public bool? WipeActive { get; set; }
-        // Encrypt saved account files with DPAPI. Opt-in; null = not decided yet (inferred from existing files).
+        // Encrypt saved account files with DPAPI. On by default; null = not decided yet (a new install).
         public bool? EncryptSaved { get; set; }
         // User chose "Just run" on the install prompt; don't ask again.
         public bool InstallPromptDismissed { get; set; }
@@ -978,8 +1018,12 @@ namespace RuneLiteSwapper
             catch { return null; }
         }
 
+        public const string Publisher = "Jagex Limited";
+
         public static void Start(string exe, Dictionary<string, string> login)
         {
+            // checked again right before each start, in case the file was swapped since the launch began
+            if (!Signature.IsSignedBy(exe, Publisher)) throw new Exception("RuneScape.exe is no longer signed by " + Publisher + "; nothing was passed to it");
             var psi = new ProcessStartInfo(exe) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) };
             foreach (var n in Names)
             {
@@ -1033,6 +1077,7 @@ namespace RuneLiteSwapper
             if (IntPtr.Size != 8) return null;
             var h = OpenProcess(0x0410, false, pid);   // query information + read memory
             if (h == IntPtr.Zero) return null;
+            byte[] buf = null;
             try
             {
                 var pbi = new Pbi();
@@ -1046,15 +1091,81 @@ namespace RuneLiteSwapper
                 ReadProcessMemory(h, pp + 0x3F0, sz, (IntPtr)8, out r);
                 long size = BitConverter.ToInt64(sz, 0);
                 if (size <= 0 || size > (1 << 20)) size = 65536;
-                var buf = new byte[size];
+                buf = new byte[size];
                 ReadProcessMemory(h, env, buf, (IntPtr)size, out r);
-                var text = Encoding.Unicode.GetString(buf, 0, (int)r & ~1);
-                foreach (var kv in text.Split('\0'))
-                    if (kv.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase)) return kv.Substring(name.Length + 1);
+                // Only the one variable is decoded; the rest of the block (which holds the session) never becomes a string.
+                var key = Encoding.Unicode.GetBytes(name + "=");
+                int len = (int)r & ~1;
+                for (int i = 0; i + key.Length <= len; i += 2)
+                {
+                    if (i > 0 && (buf[i - 2] != 0 || buf[i - 1] != 0)) continue;   // must start a variable
+                    int k = 0;
+                    while (k < key.Length && char.ToUpperInvariant((char)(buf[i + k] | buf[i + k + 1] << 8)) == (char)(key[k] | key[k + 1] << 8)) k += 2;
+                    if (k < key.Length) continue;
+                    int end = i + k;
+                    while (end + 1 < len && (buf[end] != 0 || buf[end + 1] != 0)) end += 2;
+                    return Encoding.Unicode.GetString(buf, i + k, end - i - k);
+                }
                 return null;
             }
             catch { return null; }
-            finally { CloseHandle(h); }
+            finally { if (buf != null) Array.Clear(buf, 0, buf.Length); CloseHandle(h); }
+        }
+    }
+
+    // ------------------------------------------------------------------ Authenticode
+
+    static class Signature
+    {
+        // True when the file's Authenticode signature is intact, chains to a trusted root, and its signer's
+        // name is exactly `publisher`. Works offline: no revocation lookups, only cached URL retrieval.
+        public static bool IsSignedBy(string path, string publisher)
+        {
+            try
+            {
+                if (!File.Exists(path) || !Verify(path)) return false;
+                var cert = new System.Security.Cryptography.X509Certificates.X509Certificate2(
+                    System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(path));
+                return cert.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false) == publisher;
+            }
+            catch { return false; }
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct FileData { public int cbStruct; public string FilePath; public IntPtr File, KnownSubject; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct TrustData
+        {
+            public int cbStruct; public IntPtr PolicyData, SipData;
+            public int UiChoice, RevocationChecks, UnionChoice; public IntPtr FileInfo;
+            public int StateAction; public IntPtr StateData, UrlReference;
+            public int ProvFlags, UiContext; public IntPtr SignatureSettings;
+        }
+
+        [DllImport("wintrust.dll", CharSet = CharSet.Unicode)]
+        static extern int WinVerifyTrust(IntPtr hwnd, ref Guid action, ref TrustData data);
+
+        static bool Verify(string path)
+        {
+            var fd = new FileData { cbStruct = Marshal.SizeOf(typeof(FileData)), FilePath = path };
+            var pfd = Marshal.AllocHGlobal(fd.cbStruct);
+            try
+            {
+                Marshal.StructureToPtr(fd, pfd, false);
+                var td = new TrustData
+                {
+                    cbStruct = Marshal.SizeOf(typeof(TrustData)),
+                    UiChoice = 2,            // WTD_UI_NONE
+                    RevocationChecks = 0,    // WTD_REVOKE_NONE
+                    UnionChoice = 1,         // WTD_CHOICE_FILE
+                    FileInfo = pfd,
+                    ProvFlags = 0x1000,      // WTD_CACHE_ONLY_URL_RETRIEVAL
+                };
+                var action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");   // WINTRUST_ACTION_GENERIC_VERIFY_V2
+                return WinVerifyTrust(IntPtr.Zero, ref action, ref td) == 0;
+            }
+            finally { Marshal.DestroyStructure(pfd, typeof(FileData)); Marshal.FreeHGlobal(pfd); }
         }
     }
 
@@ -1270,6 +1381,7 @@ namespace RuneLiteSwapper
         {
             Directory.CreateDirectory(Paths.Store);
             Paths.MovePrevFiles();
+            Paths.PrunePrevFiles();
             Files.CleanupTemp(Paths.Store, Paths.PrevDir, Paths.RuneLiteDir, Paths.ProfilesDir, Paths.AppDir);
             Theme.Rs3 = settings.IsRs3;
             win = Ui.Load("MainWindow.xaml");
@@ -1346,10 +1458,10 @@ namespace RuneLiteSwapper
             editSelBtn.Click += delegate { EditSelected(); };
             capture.Checked += delegate { if (!loadingCapture) SetCaptureMode(true); };
             capture.Unchecked += delegate { if (!loadingCapture) SetCaptureMode(false); };
-            // Encryption is opt-in. Existing installs that already have encrypted files keep it on.
+            // Encryption is on unless the user turned it off. (Installs from before 1.0.18 already have a saved choice.)
             if (settings.EncryptSaved == null)
             {
-                settings.EncryptSaved = Directory.Exists(Paths.Store) && Directory.GetFiles(Paths.Store, "*" + Paths.Ext).Any(Vault.IsEncryptedFile);
+                settings.EncryptSaved = true;
                 if (!settings.Damaged) Persist();
             }
             encryptBox = Ui.Find<CheckBox>(win, "EncryptBox");
@@ -1433,7 +1545,7 @@ namespace RuneLiteSwapper
             if (r != 1) return;
             if (!await Authorize(items.ToList(), "Reset settings for")) return;
             settings.Damaged = false;
-            settings.EncryptSaved = Directory.GetFiles(Paths.Store, "*" + Paths.Ext).Any(Vault.IsEncryptedFile);
+            settings.EncryptSaved = true;
             if (!Persist()) return;
             encryptBox.IsChecked = Encrypt;
             Reload();
@@ -1684,9 +1796,17 @@ namespace RuneLiteSwapper
                 };
                 if (dlg.ShowDialog(win) != true) return;
                 exe = dlg.FileName;
-                settings.Rs3Exe = exe;
-                Persist();
             }
+            // Logins only go to the real client: a RuneScape.exe with a valid Jagex Limited signature.
+            if (!Signature.IsSignedBy(exe, Rs3.Publisher))
+            {
+                if (settings.Rs3Exe != null) { settings.Rs3Exe = null; Persist(); }
+                Dialogs.Info(win, "That isn't Jagex's RuneScape client",
+                    exe + "\n\nisn't signed by " + Rs3.Publisher + " (or its signature is broken), so no login was passed to it. " +
+                    "Reinstall RuneScape from the Jagex Launcher, then launch again.");
+                return;
+            }
+            if (!string.Equals(settings.Rs3Exe, exe, StringComparison.OrdinalIgnoreCase)) { settings.Rs3Exe = exe; Persist(); }
 
             busy = true;
             cts = new CancellationTokenSource();
@@ -1911,6 +2031,9 @@ namespace RuneLiteSwapper
                 int n = PlainLoginFiles().Count;
                 if (n > 0) parts.Add(n + " saved login file" + (n == 1 ? " isn't" : "s aren't") + " encrypted yet.");
             }
+            // Writes run on this thread, so any temp file seen here is one that couldn't be deleted, not a write in progress.
+            int t = Files.Leftovers(Paths.RuneLiteDir, Paths.Store, Paths.PrevDir).Count;
+            if (t > 0) parts.Add(t + " leftover temp file" + (t == 1 ? "" : "s") + " (*" + Files.TmpExt + ") in .runelite couldn't be deleted and may hold a login; close whatever has " + (t == 1 ? "it" : "them") + " open and reopen the app.");
             plainWarn.Visibility = parts.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             plainWarnText.Text = string.Join(" ", parts);
             plainClearBtn.Visibility = fileThere ? Visibility.Visible : Visibility.Collapsed;
@@ -2128,8 +2251,20 @@ namespace RuneLiteSwapper
             };
         }
 
-        void ImportFiles(IEnumerable<string> dropped)
+        // Replaces a saved login, keeping the old one for Restore previous login (for Paths.PrevKeepDays).
+        void Replace(string path, byte[] plain)
         {
+            Directory.CreateDirectory(Paths.PrevDir);
+            var prev = Paths.PrevOf(path);
+            Files.CopyAtomic(path, prev);
+            File.SetLastWriteTime(prev, File.GetLastWriteTime(path));   // its own saved date, shown when restoring
+            File.SetCreationTime(prev, DateTime.Now);                   // when it was replaced: the expiry clock
+            Vault.Store(path, plain, Encrypt);
+        }
+
+        async void ImportFiles(IEnumerable<string> dropped)
+        {
+            var pending = new Dictionary<string, Tuple<string, byte[], DateTime>>(StringComparer.OrdinalIgnoreCase);   // saved path -> (name, login, dropped file's time)
             var files = new List<string>();
             foreach (var p in dropped)
             {
@@ -2170,11 +2305,11 @@ namespace RuneLiteSwapper
                             if (cur != null && cur.SequenceEqual(plain)) { same++; continue; }
                             // an older file doesn't replace a newer saved login
                             if (cur != null && droppedAt < File.GetLastWriteTime(a.Path)) { older++; continue; }
-                            Directory.CreateDirectory(Paths.PrevDir);
-                            Files.CopyAtomic(a.Path, Paths.PrevOf(a.Path));   // old login kept: Restore previous login
-                            File.SetLastWriteTime(Paths.PrevOf(a.Path), File.GetLastWriteTime(a.Path));
-                            Vault.Store(a.Path, plain, Encrypt);
-                            updated.Add(a.Name);
+                            if (batch.ContainsValue(a.Path)) { Vault.Store(a.Path, plain, Encrypt); continue; }   // added earlier in this same drop
+                            // Saved accounts are only replaced after asking (below); the newest dropped file wins.
+                            Tuple<string, byte[], DateTime> prior;
+                            if (!pending.TryGetValue(a.Path, out prior) || droppedAt > prior.Item3)
+                                pending[a.Path] = Tuple.Create(a.Name, plain, droppedAt);
                         }
                         continue;
                     }
@@ -2196,6 +2331,25 @@ namespace RuneLiteSwapper
                 }
                 catch (Exception ex) { problems.Add(label + ": " + ex.Message); }
             }
+
+            int declined = 0;
+            if (pending.Count > 0)
+            {
+                var names = pending.Values.Select(v => v.Item1).ToList();
+                var targets = items.Where(x => pending.ContainsKey(x.Path)).ToList();
+                bool ok = Dialogs.Confirm(win,
+                    names.Count == 1 ? "Replace the saved login for " + names[0] + "?" : "Replace " + names.Count + " saved logins?",
+                    (names.Count == 1 ? "" : string.Join(", ", names) + "\n\n") +
+                    "The dropped file" + (names.Count == 1 ? " is" : "s are") + " newer than what's saved. " +
+                    "The current login is kept: right-click > Restore previous login to undo.",
+                    "Replace", false) && await Authorize(targets, "Replace the login of");
+                foreach (var kv in pending)
+                {
+                    if (!ok) { declined++; continue; }
+                    try { Replace(kv.Key, kv.Value.Item2); updated.Add(kv.Value.Item1); }
+                    catch (Exception ex) { problems.Add(kv.Value.Item1 + ": " + ex.Message); }
+                }
+            }
             if (added.Count + updated.Count > 0) Reload();
 
             var parts = new List<string>();
@@ -2203,6 +2357,7 @@ namespace RuneLiteSwapper
             if (updated.Count > 0) parts.Add("Updated " + string.Join(", ", updated) + " (old login kept: right-click > Restore previous login)");
             if (same > 0) parts.Add(same + " already saved");
             if (older > 0) parts.Add(older + " skipped (older than the saved login)");
+            if (declined > 0) parts.Add(declined + " not replaced");
             if (parts.Count > 0) Toast(string.Join("  ·  ", parts), false, added.Count + updated.Count > 0);
             else if (files.Count == 0) Toast("Nothing to add: drop credentials .properties files", true);
             if (problems.Count > 0)
@@ -2242,17 +2397,29 @@ namespace RuneLiteSwapper
                     "Try again once Windows Hello is working.");
                 return false;
             }
-            var ok = Dialogs.Secret(win, "Enter your passphrase", what + " needs verification.", "Unlock", false,
-                p => Passphrase.Check(settings, p) ? null : "Wrong passphrase.") != null;
+            var ok = Dialogs.Secret(win, "Enter your passphrase", what + " needs verification.", "Unlock", false, p =>
+            {
+                // After 5 wrong tries, each further try waits longer (30 s, doubling, up to 15 min).
+                var wait = passLockedUntil - DateTime.UtcNow;
+                if (wait > TimeSpan.Zero) return "Too many wrong tries. Try again in " + Math.Ceiling(wait.TotalSeconds) + " s.";
+                if (Passphrase.Check(settings, p)) { passFails = 0; return null; }
+                if (++passFails >= 5)
+                    passLockedUntil = DateTime.UtcNow + TimeSpan.FromSeconds(Math.Min(900, 30 << Math.Min(5, passFails - 5)));
+                return "Wrong passphrase.";
+            }) != null;
             if (!ok) Toast("Verification cancelled", true);
             return ok;
         }
 
+        int passFails;
+        DateTime passLockedUntil;
+
         bool CreatePassphrase()
         {
             var p = Dialogs.Secret(win, "Create a passphrase",
-                "Windows Hello isn't available, so accounts that require authentication will ask for this passphrase instead.",
-                "Set passphrase", true, s => s.Length < 6 ? "Use at least 6 characters." : null);
+                "Windows Hello isn't available, so accounts that require authentication will ask for this passphrase instead. " +
+                "Use at least 12 characters; a few unrelated words work well.",
+                "Set passphrase", true, s => s.Length < 12 ? "Use at least 12 characters." : null);
             if (p == null) return false;
             Passphrase.Set(settings, p);
             return Persist();
@@ -2354,7 +2521,7 @@ namespace RuneLiteSwapper
             if (!await Authorize(new[] { a }, "Restore")) return;
             if (!Dialogs.Confirm(win, "Restore previous login for \"" + a.Name + "\"?",
                 "Swaps in the login it had before Capture last replaced it (saved " + Fmt.Ago(File.GetLastWriteTime(prev)) + "). " +
-                "The current one is kept, so you can swap back the same way.", "Restore", false)) return;
+                "The current one is kept for " + Paths.PrevKeepDays + " days, so you can swap back the same way.", "Restore", false)) return;
             try
             {
                 var cur = File.ReadAllBytes(a.Path);
@@ -2364,6 +2531,7 @@ namespace RuneLiteSwapper
                 Files.WriteAtomicBytes(prev, cur);
                 File.SetLastWriteTime(a.Path, oldTime);   // dates travel with the logins
                 File.SetLastWriteTime(prev, curTime);
+                File.SetCreationTime(prev, DateTime.Now);   // swapped out just now: its 14 days start again
                 Reload();
                 Toast("Restored the previous login for " + a.Name);
             }
@@ -2412,10 +2580,7 @@ namespace RuneLiteSwapper
                     byte[] saved;
                     try { saved = Vault.Read(a.Path); } catch { continue; }
                     if (saved.SequenceEqual(activeBytes)) continue;
-                    Directory.CreateDirectory(Paths.PrevDir);
-                    Files.CopyAtomic(a.Path, Paths.PrevOf(a.Path));   // keep the old login in case the new one is bad
-                    File.SetLastWriteTime(Paths.PrevOf(a.Path), File.GetLastWriteTime(a.Path));   // keeps its own saved date
-                    Vault.Store(a.Path, activeBytes, Encrypt);
+                    Replace(a.Path, activeBytes);   // keeps the old login in case the new one is bad
                     updated.Add(a.Name);
                 }
                 if (updated.Count > 0)
@@ -3348,7 +3513,12 @@ namespace RuneLiteSwapper
             // One copy at a time: two copies would both write credentials.properties, the saved logins and
             // RuneLite's launcher settings, and could launch the wrong account or leave a login behind.
             WaitForPid(args);   // handing over from the copy that just installed this one
-            var single = new Mutex(false, @"Local\RuneLiteAccountSwapper-" + Environment.UserName);
+            // Global (keyed to the Windows account's SID), so it also covers a second sign-in session of the same
+            // account, e.g. Remote Desktop alongside the console. Falls back to this session only if that's refused.
+            Mutex single;
+            var sid = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+            try { single = new Mutex(false, @"Global\RuneLiteAccountSwapper-" + sid); }
+            catch (UnauthorizedAccessException) { single = new Mutex(false, @"Local\RuneLiteAccountSwapper-" + Environment.UserName); }
             bool owned;
             try { owned = single.WaitOne(TimeSpan.FromSeconds(2)); }
             catch (AbandonedMutexException) { owned = true; }   // the previous copy crashed; we have it now

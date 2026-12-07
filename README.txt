@@ -72,7 +72,8 @@ Everyday use
   downloaded, checked against the SHA-256 in the release notes, installed and reopened.
   Your accounts and settings are kept. The app also checks once when it opens and turns
   the arrow green if an update is available. These checks are the only times it goes
-  online, and they send nothing but the app's name and version.
+  online. They send only the app's name and version (GitHub also sees your IP address,
+  as with any web request) and never any account data.
 - "Login rejected" (red badge): when you press Play Now and Jagex refuses the saved
   session (401 Unauthorized, e.g. after "End sessions"), the swapper reads that from
   RuneLite's log and marks the account whose RuneLite window you were in. Recapture it
@@ -84,13 +85,16 @@ Everyday use
 
 Security
 --------
-- "Encrypt" (off by default) encrypts saved accounts with Windows (DPAPI) so they
-  only open under your Windows account on this PC. Moving to a new PC then means
-  saving them again. Turning it off converts the files back to plain text.
+- "Encrypt" (on by default for new installs) encrypts saved accounts with Windows
+  (DPAPI) so they only open under your Windows account on this PC. Moving to a new
+  PC then means saving them again. Turning it off converts the files back to plain
+  text. DPAPI protects copied files and other Windows users; it can't protect against
+  malware running as you.
 - "Require authentication" accounts ask for Windows Hello (PIN, fingerprint or
   face) before they can be launched, edited, renamed, deleted or shown in Explorer.
   Turning it on also turns on Encrypt. If Windows Hello isn't available, you're
-  asked to set a backup passphrase at that moment; it can't be created later.
+  asked to set a backup passphrase (12+ characters) at that moment; it can't be
+  created later. After 5 wrong passphrase tries, each further try has to wait.
   This is a check inside this app only: the encryption isn't tied to Windows Hello.
   It can't stop malware or someone who is already signed in to your Windows account.
 - "Clear after launch" removes RuneLite's plain-text credentials.properties as
@@ -99,7 +103,19 @@ Security
   button, for as long as any login is on disk in plain text.
 - Deleting a file doesn't securely erase it. On an SSD the old contents can't be
   reliably overwritten, which is another reason to use "End sessions" if in doubt.
-- Only one copy of the app runs at a time; opening it again brings up the running one.
+- Dropped credential files are checked (a character number, a session id, no
+  repeated keys) before they're added. Replacing a login that's already saved asks
+  first, and "Require authentication" accounts must be verified.
+- Previous logins (kept when Capture or a dropped file replaces one) are deleted 14
+  days after they were replaced, since each is still a working session until then.
+- RS3: the login is handed to RuneScape.exe in its environment (that's how the Jagex
+  Launcher does it too); nothing is written to disk. It's only handed over if
+  RuneScape.exe has a valid "Jagex Limited" signature, checked before each launch.
+  To show which RS3 account is running, the app reads JX_CHARACTER_ID from each
+  open RS3 client's environment (a read of that process's memory); nothing else
+  from it is kept.
+- Only one copy of the app runs at a time, across all sign-ins of your Windows
+  account; opening it again brings up the running one.
 - A saved login works like a password. NEVER share credential files, and never
   paste their contents anywhere. Share only this app.
 - If you think a login leaked, use "End sessions" on your Jagex account page;
@@ -109,7 +125,7 @@ Security
 Files
 -----
 Saved accounts : %USERPROFILE%\.runelite\accounts\
-Previous logins: %USERPROFILE%\.runelite\accounts\previous\  (kept when Capture replaces one)
+Previous logins: %USERPROFILE%\.runelite\accounts\previous\  (kept 14 days after being replaced)
 App settings   : %LOCALAPPDATA%\RuneLiteSwapper\settings.json
 Installed app  : %LOCALAPPDATA%\Programs\AltDeck\
 
