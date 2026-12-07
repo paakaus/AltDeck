@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="RuneLite Account Swapper" Width="520" SizeToContent="Height" MinWidth="420"
+        Title="AltDeck" Width="520" SizeToContent="Height" MinWidth="420"
         Background="{DynamicResource Bg}" Foreground="#F4F4F5" WindowStartupLocation="CenterScreen"
         FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" UseLayoutRounding="True"
         TextOptions.TextFormattingMode="Display">
@@ -151,11 +151,16 @@
                                            HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.35" x:Name="gripGlyph" Margin="3,0,0,0"/>
                             </Border>
 
-                            <!-- selection / launch order -->
-                            <Border x:Name="chk" Grid.Column="1" Width="17" Height="17" CornerRadius="9" BorderThickness="1.5"
-                                    BorderBrush="{StaticResource Muted2}" VerticalAlignment="Center" HorizontalAlignment="Left">
-                                <TextBlock Text="{Binding OrderText}" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource AccentText}"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,1"/>
+                            <!-- selection / launch order, as a small playing card: a faint suit when not picked,
+                                 the launch order as its rank once picked -->
+                            <Border x:Name="chk" Grid.Column="1" Width="15" Height="20" CornerRadius="3" BorderThickness="1.2"
+                                    BorderBrush="{StaticResource Muted2}" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="1,0,0,0">
+                                <Grid>
+                                    <TextBlock x:Name="suit" Text="&#x2660;" FontSize="10" Foreground="{StaticResource Muted2}" Opacity="0.55"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,1"/>
+                                    <TextBlock Text="{Binding OrderText}" FontFamily="Georgia" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource AccentText}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,0,0,1"/>
+                                </Grid>
                             </Border>
 
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -220,6 +225,7 @@
                             <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
                                 <Setter TargetName="chk" Property="Background" Value="{DynamicResource Accent}"/>
                                 <Setter TargetName="chk" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                                <Setter TargetName="suit" Property="Visibility" Value="Collapsed"/>
                             </DataTrigger>
                             <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
                                 <Setter TargetName="gear" Property="Opacity" Value="1"/>

@@ -1,8 +1,13 @@
-RuneLite Account Swapper
-========================
+AltDeck
+=======
 
-Keep several RuneLite (Jagex account) logins saved, and launch one or many of them
-with a click, each with its own profile, default world and client scale.
+Your alts as a deck: keep several Jagex account logins saved, and launch one or many
+of them with a click, into Old School (RuneLite, each with its own profile, default
+world and client scale) or RuneScape 3.
+
+Formerly "RuneLite Account Swapper". Updating from it moves the installed copy to the
+AltDeck folder and replaces its Start Menu and Desktop shortcuts; your accounts and
+settings stay where they are.
 
 Requirements
 ------------
@@ -19,7 +24,7 @@ Install
    adds Start Menu and Desktop shortcuts, and appears in Settings > Apps.
    Choose "Just run" if you'd rather keep it portable.
 
-Uninstall: Settings > Apps > RuneLite Account Swapper > Uninstall. You'll be asked
+Uninstall: Settings > Apps > AltDeck > Uninstall. You'll be asked
 whether to also delete your saved accounts and settings.
 
 
@@ -45,7 +50,8 @@ previous login). Files that aren't credentials are listed and skipped.
 
 Everyday use
 ------------
-- Click accounts to select them (the number shows launch order), then "Launch".
+- Click accounts to select them, then "Launch". Each account is a card: the small card
+  on its left shows a spade until it's picked, then its launch order.
   Each client is started only after the previous one has loaded, and the swapper
   checks each window opened on the right character.
 - The window grows with your list up to about 12 accounts, then the list scrolls.
@@ -105,7 +111,7 @@ Files
 Saved accounts : %USERPROFILE%\.runelite\accounts\
 Previous logins: %USERPROFILE%\.runelite\accounts\previous\  (kept when Capture replaces one)
 App settings   : %LOCALAPPDATA%\RuneLiteSwapper\settings.json
-Installed app  : %LOCALAPPDATA%\Programs\RuneLite Account Swapper\
+Installed app  : %LOCALAPPDATA%\Programs\AltDeck\
 
 
 This is an unofficial tool. It is not affiliated with RuneLite or Jagex.

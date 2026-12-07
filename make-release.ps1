@@ -9,7 +9,7 @@ cmd /c "`"$PSScriptRoot\build.bat`"" | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
 
 $version = (Get-Item .\RuneLiteSwapper.exe).VersionInfo.ProductVersion
-$name = "RuneLite-Account-Swapper-$version"
+$name = "AltDeck-$version"
 $dist = Join-Path $PSScriptRoot 'dist'
 $stage = Join-Path $dist $name
 if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
@@ -29,7 +29,7 @@ Set-Content (Join-Path $dist "$name.sha256.txt") "$hash  RuneLiteSwapper.exe"
 
 # Paste into the GitHub release. The in-app updater refuses a release whose notes lack this SHA-256.
 Set-Content (Join-Path $dist "$name-release-notes.md") @"
-RuneLite Account Swapper $version
+AltDeck $version
 
 Download $name.zip, unzip it and run RuneLiteSwapper.exe.
 Windows may warn that it's unrecognised because the app isn't code-signed: click More info > Run anyway.

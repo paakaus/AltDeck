@@ -226,9 +226,14 @@
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
+                    <!-- each account is a card: a face with a thin inner edge, like the border printed on a playing card -->
                     <Border x:Name="row" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}"
-                            BorderThickness="1" CornerRadius="7" Padding="6,3,4,3" SnapsToDevicePixels="True">
-                        <ContentPresenter/>
+                            BorderThickness="1" CornerRadius="8" SnapsToDevicePixels="True">
+                        <Grid>
+                            <Border x:Name="edge" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Margin="2"
+                                    Opacity="0.6" IsHitTestVisible="False"/>
+                            <ContentPresenter Margin="6,3,4,3"/>
+                        </Grid>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -238,6 +243,8 @@
                         <Trigger Property="IsSelected" Value="True">
                             <Setter TargetName="row" Property="Background" Value="{DynamicResource AccentSoft}"/>
                             <Setter TargetName="row" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                            <Setter TargetName="edge" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                            <Setter TargetName="edge" Property="Opacity" Value="0.35"/>
                         </Trigger>
                         <DataTrigger Binding="{Binding IsDragging}" Value="True">
                             <Setter TargetName="row" Property="Background" Value="{DynamicResource Surface2}"/>

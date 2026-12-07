@@ -1,4 +1,4 @@
-// RuneLite Account Swapper
+// AltDeck (formerly RuneLite Account Swapper)
 // Swaps %USERPROFILE%\.runelite\credentials.properties between saved copies
 // (method from https://bald.gg/blog/runelite-credentials-file-guide) and launches RuneLite,
 // optionally several accounts in a row, each with its own profile / default world / scale / args.
@@ -32,8 +32,8 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
 // Version info shown in Windows (file Properties, Settings > Apps). Bump AppInfo.Version for each release.
-[assembly: AssemblyTitle("RuneLite Account Swapper")]
-[assembly: AssemblyProduct("RuneLite Account Swapper")]
+[assembly: AssemblyTitle("AltDeck")]
+[assembly: AssemblyProduct("AltDeck")]
 [assembly: AssemblyDescription("Swap and multi-launch RuneLite accounts from saved credential files")]
 [assembly: AssemblyVersion(RuneLiteSwapper.AppInfo.Version + ".0")]
 [assembly: AssemblyFileVersion(RuneLiteSwapper.AppInfo.Version + ".0")]
@@ -43,8 +43,8 @@ namespace RuneLiteSwapper
 {
     static class AppInfo
     {
-        public const string Name = "RuneLite Account Swapper";
-        public const string Version = "1.0.16";
+        public const string Name = "AltDeck";
+        public const string Version = "1.0.17";
     }
 
     // ------------------------------------------------------------------ updates (GitHub releases)
@@ -53,7 +53,15 @@ namespace RuneLiteSwapper
     // "Check for updates". It sends nothing but a User-Agent naming the app and its version.
     static class Updater
     {
-        public const string Repo = "paakaus/RuneLite-Credential-Swapper";
+        public const string Repo = "paakaus/AltDeck";
+        // The repo's name before the AltDeck rename; GitHub redirects it, so links under it are still accepted.
+        const string OldRepo = "paakaus/RuneLite-Credential-Swapper";
+        static bool FromRepo(string url, string path)
+        {
+            foreach (var r in new[] { Repo, OldRepo })
+                if (url.StartsWith("https://github.com/" + r + path, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
         public const string TempPrefix = "RuneLiteSwapper-update-";
         public static string ReleasesPage { get { return "https://github.com/" + Repo + "/releases/latest"; } }
 
@@ -66,7 +74,7 @@ namespace RuneLiteSwapper
         {
             System.Net.ServicePointManager.SecurityProtocol |= System.Net.SecurityProtocolType.Tls12;
             var w = new System.Net.WebClient();
-            w.Headers[System.Net.HttpRequestHeader.UserAgent] = "RuneLiteAccountSwapper/" + AppInfo.Version;
+            w.Headers[System.Net.HttpRequestHeader.UserAgent] = "AltDeck/" + AppInfo.Version;
             return w;
         }
 
@@ -93,7 +101,7 @@ namespace RuneLiteSwapper
             r.Version = Norm(v);
             object o;
             var page = d.TryGetValue("html_url", out o) ? Convert.ToString(o) : null;
-            r.PageUrl = page != null && page.StartsWith("https://github.com/" + Repo + "/", StringComparison.OrdinalIgnoreCase) ? page : ReleasesPage;
+            r.PageUrl = page != null && FromRepo(page, "/") ? page : ReleasesPage;
             var body = d.TryGetValue("body", out o) && o != null ? Convert.ToString(o) : "";
             var m = System.Text.RegularExpressions.Regex.Match(body, @"\b[0-9A-Fa-f]{64}\b");
             if (m.Success) r.Sha256 = m.Value.ToUpperInvariant();
@@ -105,7 +113,7 @@ namespace RuneLiteSwapper
                     var name = Convert.ToString(a["name"]);
                     if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || name.EndsWith("-source.zip", StringComparison.OrdinalIgnoreCase)) continue;
                     var url = Convert.ToString(a["browser_download_url"]);
-                    if (!url.StartsWith("https://github.com/" + Repo + "/releases/download/", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!FromRepo(url, "/releases/download/")) continue;
                     r.ZipUrl = url;
                     break;
                 }
@@ -1145,7 +1153,7 @@ namespace RuneLiteSwapper
         {
             var w = Ui.Load("Dialog.xaml");
             w.Owner = owner;
-            w.Title = owner != null ? owner.Title : "RuneLite Account Swapper";
+            w.Title = owner != null ? owner.Title : AppInfo.Name;
             Ui.Find<TextBlock>(w, "Heading").Text = heading;
             var msg = Ui.Find<TextBlock>(w, "Message");
             if (string.IsNullOrEmpty(message)) msg.Visibility = Visibility.Collapsed; else msg.Text = message;
@@ -1196,7 +1204,7 @@ namespace RuneLiteSwapper
         {
             var w = Ui.Load("Dialog.xaml");
             w.Owner = owner;
-            w.Title = owner != null ? owner.Title : "RuneLite Account Swapper";
+            w.Title = owner != null ? owner.Title : AppInfo.Name;
             Ui.Find<TextBlock>(w, "Heading").Text = heading;
             var msg = Ui.Find<TextBlock>(w, "Message");
             if (string.IsNullOrEmpty(message)) msg.Visibility = Visibility.Collapsed; else msg.Text = message;
@@ -1517,7 +1525,7 @@ namespace RuneLiteSwapper
                 Toast("Downloading v" + r.Version + "…");
                 var exe = await Updater.Download(r);
                 // The verified new exe installs itself once this process has exited, then reopens the app.
-                // --no-desktop: an update never adds or re-points a Desktop shortcut; existing ones keep working.
+                // --no-desktop: an update never adds a Desktop shortcut (one from before the AltDeck rename is replaced).
                 var args = "--install --no-desktop --relaunch --wait " + Process.GetCurrentProcess().Id;
                 Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false });
                 Application.Current.Shutdown();
@@ -2221,7 +2229,7 @@ namespace RuneLiteSwapper
             var locked = accts.Where(a => a.IsSecure).ToList();
             if (locked.Count == 0) return true;
             var what = action + " " + (locked.Count == 1 ? locked[0].Name : locked.Count + " extra-secure accounts");
-            var hello = await Hello.Verify(new WindowInteropHelper(win).Handle, "RuneLite Account Swapper: " + what);
+            var hello = await Hello.Verify(new WindowInteropHelper(win).Handle, AppInfo.Name + ": " + what);
             if (hello == true) return true;
             if (hello == false) { Toast("Verification cancelled", true); return false; }
 
@@ -3187,7 +3195,14 @@ namespace RuneLiteSwapper
         public static readonly string InstalledExe = Path.Combine(InstallDir, "RuneLiteSwapper.exe");
         static readonly string StartMenuLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), AppInfo.Name + ".lnk");
         static readonly string DesktopLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), AppInfo.Name + ".lnk");
+        // Internal names from before the AltDeck rename stay as they were (registry key, exe name, data folders),
+        // so existing installs, saved accounts and the update path keep working.
         const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\RuneLiteAccountSwapper";
+        // Where versions up to 1.0.16 (named "RuneLite Account Swapper") installed themselves.
+        const string LegacyName = "RuneLite Account Swapper";
+        static readonly string LegacyDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", LegacyName);
+        static readonly string LegacyStartMenuLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), LegacyName + ".lnk");
+        static readonly string LegacyDesktopLink = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), LegacyName + ".lnk");
 
         static string CurrentExe { get { return Assembly.GetExecutingAssembly().Location; } }
 
@@ -3215,8 +3230,11 @@ namespace RuneLiteSwapper
                 }
                 File.Copy(CurrentExe, InstalledExe, true);
             }
+            // A desktop shortcut from before the rename is replaced by an AltDeck one, even on an update (--no-desktop).
+            if (File.Exists(LegacyDesktopLink)) desktopShortcut = true;
             Shortcut(StartMenuLink, InstalledExe);
             if (desktopShortcut) Shortcut(DesktopLink, InstalledExe);
+            RemoveLegacyInstall();
 
             using (var k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(UninstallKey))
             {
@@ -3232,6 +3250,25 @@ namespace RuneLiteSwapper
                 k.SetValue("NoModify", 1, Microsoft.Win32.RegistryValueKind.DWord);
                 k.SetValue("NoRepair", 1, Microsoft.Win32.RegistryValueKind.DWord);
             }
+        }
+
+        // Removes the pre-rename install: its shortcuts and its folder (only the exe it put there, then the folder if
+        // that leaves it empty). Its copy has exited by now: the updater and installer wait for it (--wait).
+        static void RemoveLegacyInstall()
+        {
+            if (string.Equals(Path.GetFullPath(LegacyDir).TrimEnd('\\'), Path.GetFullPath(InstallDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return;
+            foreach (var l in new[] { LegacyStartMenuLink, LegacyDesktopLink }) try { if (File.Exists(l)) File.Delete(l); } catch { }
+            try
+            {
+                if (!Directory.Exists(LegacyDir)) return;
+                var oldExe = Path.Combine(LegacyDir, "RuneLiteSwapper.exe");
+                foreach (var p in Process.GetProcessesByName("RuneLiteSwapper"))
+                    try { if (string.Equals(p.MainModule.FileName, oldExe, StringComparison.OrdinalIgnoreCase)) { p.CloseMainWindow(); p.WaitForExit(5000); } } catch { }
+                for (int i = 0; i < 5 && File.Exists(oldExe); i++)
+                    try { File.Delete(oldExe); } catch { Thread.Sleep(300); }
+                if (!Directory.EnumerateFileSystemEntries(LegacyDir).Any()) Directory.Delete(LegacyDir);
+            }
+            catch { }
         }
 
         // quiet: no prompts and always keeps accounts/settings. Deleting saved accounts needs the user's answer
@@ -3352,7 +3389,7 @@ namespace RuneLiteSwapper
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
             app.DispatcherUnhandledException += (s, e) =>
             {
-                MessageBox.Show(e.Exception.Message, "RuneLite Account Swapper", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(e.Exception.Message, AppInfo.Name, MessageBoxButton.OK, MessageBoxImage.Error);
                 e.Handled = true;
             };
             var main = new MainController();
