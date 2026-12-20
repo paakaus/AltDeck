@@ -1809,6 +1809,7 @@ namespace RuneLiteSwapper
             if (!string.Equals(settings.Rs3Exe, exe, StringComparison.OrdinalIgnoreCase)) { settings.Rs3Exe = exe; Persist(); }
 
             busy = true;
+            batch = accts;
             cts = new CancellationTokenSource();
             var token = cts.Token;
             progressPanel.Visibility = Visibility.Visible;
@@ -1858,6 +1859,7 @@ namespace RuneLiteSwapper
             finally
             {
                 busy = false;
+                batch = null;
                 progressPanel.Visibility = Visibility.Collapsed;
                 UpdateLaunchButton();
                 RefreshRunning();
@@ -2804,9 +2806,39 @@ namespace RuneLiteSwapper
 
         // ---------------- launching
 
+        // The accounts of the launch in progress. The launch loops read its Count each pass, so accounts
+        // added while it runs (double-click, Enter, context menu) are launched after the ones already in it.
+        List<AccountVM> batch;
+
+        async void Queue(List<AccountVM> accts)
+        {
+            var ok = new List<AccountVM>();
+            foreach (var a in accts)
+            {
+                string why;
+                if (batch != null && batch.Contains(a)) { Toast(a.Name + " is already in this launch"); continue; }
+                if (!Cred.IsValid(a.Path, out why)) { Toast("Can't launch " + a.Name + ": " + why, true); continue; }
+                ok.Add(a);
+            }
+            if (ok.Count == 0 || !await Authorize(ok, "Launch")) return;
+            if (batch == null)
+            {
+                // The launch finished while the passphrase was asked for: start these as a new one,
+                // as long as they're still accounts of the game being shown.
+                if (ok.All(items.Contains)) Launch(ok);
+                return;
+            }
+            ok.RemoveAll(batch.Contains);
+            if (ok.Count == 0) return;
+            batch.AddRange(ok);
+            Toast(ok.Count > 1 ? "Queued " + ok.Count + " accounts (" + batch.Count + " in this launch)"
+                               : "Queued " + ok[0].Name + " (" + batch.Count + " in this launch)");
+        }
+
         async void Launch(List<AccountVM> accts)
         {
-            if (busy || accts.Count == 0) return;
+            if (accts.Count == 0) return;
+            if (busy) { Queue(accts); return; }
             if (!settings.IsRs3 && !File.Exists(Paths.LauncherExe)) { Dialogs.Info(win, "RuneLite not found", "Expected it at " + Paths.LauncherExe); return; }
             foreach (var a in accts)
             {
@@ -2814,7 +2846,8 @@ namespace RuneLiteSwapper
                 if (!Cred.IsValid(a.Path, out why)) { Dialogs.Info(win, "Can't launch " + a.Name, "The saved file can't be used: " + why + "."); return; }
             }
             if (!await Authorize(accts, "Launch")) return;
-            if (busy) return;
+            if (busy) { Queue(accts); return; }   // another launch started while the passphrase was asked for
+            accts = new List<AccountVM>(accts);   // the batch grows as accounts are queued
             if (settings.IsRs3) { await LaunchRs3(accts); return; }   // no credentials.properties involved
 
             var active = Cred.TryActive();
@@ -2830,6 +2863,7 @@ namespace RuneLiteSwapper
             }
 
             busy = true;
+            batch = accts;
             cts = new CancellationTokenSource();
             var token = cts.Token;
             progressPanel.Visibility = Visibility.Visible;
@@ -2893,6 +2927,7 @@ namespace RuneLiteSwapper
             finally
             {
                 busy = false;
+                batch = null;
                 progressPanel.Visibility = Visibility.Collapsed;
                 UpdateLaunchButton();
                 // Only clear once the last client has read the file; otherwise it might still need it.
