@@ -63,8 +63,8 @@ namespace RuneLiteSwapper
 
         public class Release { public Version Version; public string Tag, PageUrl, ZipUrl, Sha256; }
 
-        // 1.0.5 and 1.0.5.0 compare as equal
-        public static Version Norm(Version v) { return new Version(v.Major, v.Minor, Math.Max(0, v.Build)); }
+        // 1.0.5 and 1.0.5.0 compare as equal; 1.0.5.1 is still newer than 1.0.5
+        public static Version Norm(Version v) { return new Version(v.Major, v.Minor, Math.Max(0, v.Build), Math.Max(0, v.Revision)); }
 
         static System.Net.WebClient Client()
         {
@@ -190,7 +190,8 @@ namespace RuneLiteSwapper
             try
             {
                 if (!Directory.Exists(PrevDir)) return;
-                foreach (var f in Directory.GetFiles(PrevDir, "*" + Ext + PrevExt))
+                // .swap: a login set aside by a restore that couldn't finish
+                foreach (var f in Directory.GetFiles(PrevDir, "*" + Ext + PrevExt).Concat(Directory.GetFiles(PrevDir, "*" + Ext + PrevExt + ".swap")))
                     try { if (DateTime.Now - File.GetCreationTime(f) > TimeSpan.FromDays(PrevKeepDays)) File.Delete(f); } catch { }
             }
             catch { }
@@ -223,6 +224,7 @@ namespace RuneLiteSwapper
 
         public static Dictionary<string, string> ParseText(string text)
         {
+            text = text.TrimStart('\uFEFF');   // a byte-order mark from an editor would otherwise become part of the first key
             var d = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var raw in text.Split('\n'))
             {
@@ -239,7 +241,7 @@ namespace RuneLiteSwapper
         public static IEnumerable<string> DuplicateKeys(string text)
         {
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var raw in text.Split('\n'))
+            foreach (var raw in text.TrimStart('\uFEFF').Split('\n'))
             {
                 var line = raw.Trim();
                 if (line.Length == 0 || line[0] == '#' || line[0] == '!') continue;
@@ -312,13 +314,30 @@ namespace RuneLiteSwapper
         }
 
         // Fixed temp name on purpose: AppSettings.Load recovers settings.json from it after an interrupted save.
-        // Only used for files without logins (app settings, RuneLite profile properties).
+        // Only used for files without logins (app settings, RuneLite profile properties, RuneLite launcher settings).
+        // A partly written temp file is removed, never moved into place. If the swap itself is refused (an EFS-encrypted
+        // file always refuses File.Replace), the complete temp file is copied over instead.
         public static void WriteAtomic(string path, string content)
         {
             var tmp = path + TmpExt;
-            File.WriteAllText(tmp, content, new UTF8Encoding(false));
-            try { Retry(delegate { File.Replace(tmp, path, null); }); }
-            catch { TryDelete(tmp); throw; }
+            try
+            {
+                File.WriteAllText(tmp, content, new UTF8Encoding(false));
+                try
+                {
+                    Retry(delegate
+                    {
+                        if (File.Exists(path)) File.Replace(tmp, path, null);
+                        else File.Move(tmp, path);
+                    });
+                }
+                catch (Exception)
+                {
+                    if (!File.Exists(tmp)) throw;
+                    File.Copy(tmp, path, true);
+                }
+            }
+            finally { TryDelete(tmp); }
         }
 
         // Login files: a unique temp name per write, always removed if the swap fails.
@@ -356,7 +375,7 @@ namespace RuneLiteSwapper
 
         static void TryDelete(string path) { try { if (File.Exists(path)) File.Delete(path); } catch { } }
 
-        static void Retry(Action a)
+        public static void Retry(Action a)
         {
             for (int i = 0; ; i++)
             {
@@ -539,10 +558,19 @@ namespace RuneLiteSwapper
             why = null;
             if (!File.Exists(path)) { why = "file not found"; return false; }
             if (new FileInfo(path).Length == 0) { why = "file is empty"; return false; }
-            Dictionary<string, string> d;
-            string text;
-            try { text = Vault.ReadText(path); d = Props.ParseText(text); }
+            byte[] plain;
+            try { plain = Vault.Read(path); }
             catch (System.Security.Cryptography.CryptographicException) { why = "it can't be decrypted (saved under a different Windows user or PC)"; return false; }
+            return IsValidPlain(plain, out why);
+        }
+
+        // Checks plain (already decrypted) contents.
+        public static bool IsValidPlain(byte[] plain, out string why)
+        {
+            why = null;
+            if (plain.Length == 0) { why = "file is empty"; return false; }
+            var text = Encoding.UTF8.GetString(plain);
+            var d = Props.ParseText(text);
             if (!d.ContainsKey("JX_SESSION_ID") || !d.ContainsKey("JX_CHARACTER_ID"))
             { why = "it's missing JX_SESSION_ID / JX_CHARACTER_ID"; return false; }
             var dup = Props.DuplicateKeys(text).FirstOrDefault(k => k.StartsWith("JX_", StringComparison.OrdinalIgnoreCase));
@@ -554,9 +582,12 @@ namespace RuneLiteSwapper
             return true;
         }
 
-        public static Cred Load(string path)
+        public static Cred Load(string path) { return Load(path, Vault.Read(path)); }
+
+        // From contents already read, so what's shown and what's saved are the same bytes.
+        public static Cred Load(string path, byte[] plain)
         {
-            var d = Props.ParseText(Vault.ReadText(path));
+            var d = Props.ParseText(Encoding.UTF8.GetString(plain));
             var c = new Cred();
             c.Path = path;
             var fn = System.IO.Path.GetFileNameWithoutExtension(path);
@@ -714,6 +745,12 @@ namespace RuneLiteSwapper
             if (s.Order == null) s.Order = new List<string>();
             if (s.Secure == null) s.Secure = new List<string>();
             if (s.Rejected == null) s.Rejected = new Dictionary<string, long>();
+            // A hand-edited or damaged file can still be valid JSON: drop entries that would crash later.
+            s.Order.RemoveAll(k => k == null);
+            s.Secure.RemoveAll(k => k == null);
+            foreach (var k in s.Accounts.Where(kv => kv.Key == null || kv.Value == null).Select(kv => kv.Key).ToList()) s.Accounts.Remove(k);
+            foreach (var k in s.Rejected.Where(kv => kv.Value < 0 || kv.Value > DateTime.MaxValue.Ticks).Select(kv => kv.Key).ToList()) s.Rejected.Remove(k);
+            if (s.CaptureSince < 0 || s.CaptureSince > DateTime.MaxValue.Ticks) s.CaptureSince = 0;
             return s;
         }
 
@@ -726,27 +763,21 @@ namespace RuneLiteSwapper
             {
                 Directory.CreateDirectory(Paths.AppDir);
                 var json = new JavaScriptSerializer().Serialize(this);
-                // Delete + move instead of File.Replace: the new contents go to the temp file first, so if that's
-                // interrupted, Load() recovers from the temp file. (Keeps EFS encryption, which File.Replace refuses.)
-                Action swap = delegate
-                {
-                    var tmp = Paths.AppSettings + Files.TmpExt;
-                    if (!File.Exists(tmp)) File.WriteAllText(tmp, json);
-                    if (File.Exists(Paths.AppSettings)) File.Delete(Paths.AppSettings);
-                    try { File.Move(tmp, Paths.AppSettings); }
-                    catch (Exception) { File.WriteAllText(Paths.AppSettings, json); try { File.Delete(tmp); } catch { } }
-                };
                 // An EFS-encrypted settings file (e.g. in an encrypted AppData folder) always refuses File.Replace,
-                // and trying first cost ~0.65 s of retries on every save, so go straight to the swap.
+                // and trying first cost ~0.65 s of retries on every save, so it goes straight to delete + move.
                 bool efs = false;
                 try { efs = File.Exists(Paths.AppSettings) && (File.GetAttributes(Paths.AppSettings) & FileAttributes.Encrypted) != 0; }
                 catch { }
-                if (efs) swap();
-                else
-                {
-                    try { Files.WriteAtomic(Paths.AppSettings, json); }
-                    catch (Exception) { swap(); }
-                }
+                if (!efs) { Files.WriteAtomic(Paths.AppSettings, json); return null; }
+
+                // Delete + move keeps EFS encryption. The temp file is always written fresh and completely before the
+                // old file is removed; a leftover from an earlier failed save is never reused. If this is interrupted
+                // between the delete and the move, Load() recovers from the temp file.
+                var tmp = Paths.AppSettings + Files.TmpExt;
+                try { File.WriteAllText(tmp, json); }
+                catch { try { File.Delete(tmp); } catch { } throw; }
+                File.Delete(Paths.AppSettings);
+                File.Move(tmp, Paths.AppSettings);
                 return null;
             }
             catch (Exception ex) { return ex.Message; }
@@ -935,7 +966,7 @@ namespace RuneLiteSwapper
                 string pn;
                 if (!procNames.TryGetValue(pid, out pn))
                 {
-                    try { pn = Process.GetProcessById((int)pid).ProcessName; } catch { pn = ""; }
+                    try { using (var pr = Process.GetProcessById((int)pid)) pn = pr.ProcessName; } catch { pn = ""; }
                     procNames[pid] = pn;
                 }
                 if (pn.Equals("RuneLite", StringComparison.OrdinalIgnoreCase) || pn.StartsWith("java", StringComparison.OrdinalIgnoreCase))
@@ -1033,7 +1064,8 @@ namespace RuneLiteSwapper
                 using (p)
                 {
                     string id;
-                    if (!cache.TryGetValue(p.Id, out id)) { id = EnvVar(p.Id, "JX_CHARACTER_ID"); cache[p.Id] = id; }
+                    // an unreadable result isn't kept, so it's tried again next time
+                    if (!cache.TryGetValue(p.Id, out id)) { id = EnvVar(p.Id, "JX_CHARACTER_ID"); if (id != null) cache[p.Id] = id; }
                     res[p.Id] = id;
                 }
             }
@@ -1296,6 +1328,17 @@ namespace RuneLiteSwapper
             Theme.Apply(w);
             ApplyTextScale(w, TextScale);
             w.SourceInitialized += delegate { DarkChrome(w); };
+            // Dialogs close on Escape from any field, the same as Cancel. An open drop-down closes first.
+            if (name != "MainWindow.xaml")
+                w.PreviewKeyDown += (s, e) =>
+                {
+                    if (e.Key != Key.Escape) return;
+                    var combo = Keyboard.FocusedElement as DependencyObject;
+                    while (combo != null && !(combo is ComboBox)) combo = (combo is Visual ? VisualTreeHelper.GetParent(combo) : null) ?? LogicalTreeHelper.GetParent(combo);
+                    if (combo != null && ((ComboBox)combo).IsDropDownOpen) return;
+                    e.Handled = true;
+                    w.Close();   // a modal dialog closed this way returns false, like Cancel
+                };
             return w;
         }
 
@@ -1545,6 +1588,13 @@ namespace RuneLiteSwapper
             };
             list.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler(OnListButton));
             list.KeyDown += OnListKey;
+            // Escape anywhere in the window (once the search box has had its turn at clearing itself) deselects every account.
+            win.KeyDown += (s, e) =>
+            {
+                if (e.Key != Key.Escape || e.Handled || list.SelectedItems.Count == 0) return;
+                e.Handled = true;
+                list.UnselectAll();
+            };
             BuildContextMenu();
             SetupDragDrop();
             SetupFileDrop();
@@ -1594,7 +1644,7 @@ namespace RuneLiteSwapper
             };
             var wipeBox = Ui.Find<CheckBox>(win, "WipeBox");
             wipeBox.IsChecked = settings.Wipe;
-            wipeBox.Checked += delegate { settings.Wipe = true; Persist(); if (Cred.TryActive() != null && items.Any(x => x.IsActive)) ClearActive(); Toast("credentials.properties will be cleared after each launch"); };
+            wipeBox.Checked += delegate { settings.Wipe = true; Persist(); if (!busy && Cred.TryActive() != null && items.Any(x => x.IsActive)) ClearActive(); Toast("credentials.properties will be cleared after each launch"); };
             wipeBox.Unchecked += delegate { settings.Wipe = false; Persist(); Toast("credentials.properties will be kept after launch"); };
             SetupGame();
 
@@ -1622,7 +1672,7 @@ namespace RuneLiteSwapper
                 }
             };
             RestorePlacement();
-            win.Closing += delegate { SavePlacement(); };
+            win.Closing += OnClosing;
 
             LoadCaptureMode();
             UpdateDefaultsText();
@@ -1670,6 +1720,22 @@ namespace RuneLiteSwapper
         void SetEncrypt(bool on)
         {
             int changed = 0, failed = 0;
+            if (!on)
+            {
+                // Check that every file can be decrypted before changing any, so a failure doesn't leave a mix.
+                var bad = new List<string>();
+                foreach (var p in LoginFiles())
+                    try { if (Vault.IsEncryptedFile(p)) Vault.Read(p); } catch { bad.Add(Path.GetFileName(p)); }
+                if (bad.Count > 0)
+                {
+                    Dialogs.Info(win, "Encryption stays on",
+                        "These files can't be decrypted (saved under a different Windows user or PC, or damaged), so nothing was changed:\n\n" +
+                        string.Join("\n", bad.Take(12)) + (bad.Count > 12 ? "\n…and " + (bad.Count - 12) + " more" : ""));
+                    settings.EncryptSaved = true;
+                    Persist();
+                    return;
+                }
+            }
             foreach (var p in LoginFiles())
             {
                 try { if (on ? Vault.Migrate(p) : Vault.Decrypt(p)) changed++; }
@@ -1746,6 +1812,8 @@ namespace RuneLiteSwapper
 
                 Toast("Downloading v" + r.Version + "…");
                 var exe = await Updater.Download(r);
+                // A launch may have started while it downloaded; closing now would skip its cleanup.
+                if (busy) { Toast("v" + r.Version + " is downloaded. Check for updates again once the launch has finished", true); return; }
                 // The verified new exe installs itself once this process has exited, then reopens the app.
                 // --no-desktop: an update never adds a Desktop shortcut (one from before the AltDeck rename is replaced).
                 var args = "--install --no-desktop --relaunch --wait " + Process.GetCurrentProcess().Id;
@@ -1933,12 +2001,13 @@ namespace RuneLiteSwapper
 
             busy = true;
             batch = accts;
+            if (cts != null) cts.Dispose();
             cts = new CancellationTokenSource();
             var token = cts.Token;
             progressPanel.Visibility = Visibility.Visible;
             progress.Value = 0;
             UpdateLaunchButton();
-            int launched = 0;
+            int launched = 0, unconfirmed = 0;
             try
             {
                 // One at a time: each waits for its client window, and is checked to be on the right character
@@ -1968,14 +2037,22 @@ namespace RuneLiteSwapper
                     }
                     if (pid == 0)
                         throw new Exception(a.Name + "'s RuneScape window didn't appear within " + ClientTimeoutSeconds + "s, so I stopped");
-                    string got;
-                    if (Rs3.Clients().TryGetValue(pid, out got) && got != null && a.CharacterId.Length > 0 && got != a.CharacterId)
+                    // A client that has only just started may not be readable yet: try for a few seconds.
+                    string got = null;
+                    for (int t = 0; t < 10; t++)
+                    {
+                        if (Rs3.Clients().TryGetValue(pid, out got) && got != null) break;
+                        await Task.Delay(500, token);
+                    }
+                    if (got != null && a.CharacterId.Length > 0 && got != a.CharacterId)
                         throw new Exception("RuneScape opened on a different character than " + a.Name + "; stopped");
+                    if (got == null) unconfirmed++;
                     RefreshRunning();
                 }
                 progress.Value = 1;
                 // Whether Jagex accepts the saved session only shows in the client itself.
-                Toast(accts.Count > 1 ? "Started RuneScape for " + launched + " accounts" : "Started RuneScape for " + accts[0].Name);
+                Toast((accts.Count > 1 ? "Started RuneScape for " + launched + " accounts" : "Started RuneScape for " + accts[0].Name) +
+                      (unconfirmed > 0 ? "  ·  couldn't confirm the character of " + unconfirmed : ""), unconfirmed > 0);
             }
             catch (OperationCanceledException) { Toast("Cancelled after " + launched + " of " + accts.Count); }
             catch (Exception ex) { Toast("Launch failed: " + ex.Message, true); }
@@ -1986,6 +2063,7 @@ namespace RuneLiteSwapper
                 progressPanel.Visibility = Visibility.Collapsed;
                 UpdateLaunchButton();
                 RefreshRunning();
+                CloseIfPending();
             }
         }
 
@@ -2405,7 +2483,9 @@ namespace RuneLiteSwapper
             var problems = new List<string>();
             int same = 0, older = 0;
             var batch = new Dictionary<string, string>();   // character id -> file added in this drop
-            foreach (var f in files.Distinct(StringComparer.OrdinalIgnoreCase))
+            // Newest first: a newly added account's file is dated now, so later (older) copies of it are skipped.
+            Func<string, DateTime> stamp = f => { try { return File.GetLastWriteTime(f); } catch { return DateTime.MinValue; } };
+            foreach (var f in files.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(stamp))
             {
                 var label = Path.GetFileName(f);
                 try
@@ -2561,13 +2641,18 @@ namespace RuneLiteSwapper
 
         bool SaveCurrent()
         {
-            string why;
-            if (!Cred.IsValid(Paths.Active, out why))
+            // Read once: the launcher could write another character while the name dialog is open, and the login
+            // saved must be the one the dialog named.
+            string why = null;
+            byte[] bytes = null;
+            try { if (File.Exists(Paths.Active)) bytes = File.ReadAllBytes(Paths.Active); } catch (Exception ex) { why = ex.Message; }
+            if (bytes == null && why == null) why = "file not found";
+            if (bytes == null || !Cred.IsValidPlain(bytes, out why))
             {
                 Dialogs.Info(win, "Nothing to save", "credentials.properties can't be saved: " + why + ".\n\nTurn on Capture mode and launch a character from the Jagex Launcher first.");
                 return false;
             }
-            var active = Cred.Load(Paths.Active);
+            var active = Cred.Load(Paths.Active, bytes);
             var existing = items.FirstOrDefault(s => s.CharacterId == active.CharacterId);
             var name = Dialogs.Prompt(win, existing != null ? "Update saved account" : "Save current account",
                 "Saving the active credentials for " + (active.DisplayName.Length > 0 ? active.DisplayName : "this character") + ".",
@@ -2582,8 +2667,21 @@ namespace RuneLiteSwapper
                 !Dialogs.Confirm(win, "Replace \"" + name + "\"?", "An account with this name already exists. Its saved credentials will be replaced.", "Replace", true))
                 return false;
 
-            Vault.Store(dest, File.ReadAllBytes(Paths.Active), Encrypt);
-            if (existing != null && !sameFile) DeleteAccountFile(existing.Path);
+            try
+            {
+                Directory.CreateDirectory(Paths.Store);
+                // Saving an account under a new name: move it first, so its previous login comes along.
+                if (existing != null && !sameFile && !File.Exists(dest) && File.Exists(existing.Path)) MoveAccountFile(existing.Path, dest);
+                if (File.Exists(dest))
+                {
+                    byte[] cur;
+                    try { cur = Vault.Read(dest); } catch { cur = null; }
+                    if (cur == null || !cur.SequenceEqual(bytes)) Replace(dest, bytes);   // the replaced login is kept as the previous one
+                }
+                else Vault.Store(dest, bytes, Encrypt);
+                if (existing != null && !sameFile && File.Exists(existing.Path)) DeleteAccountFile(existing.Path);
+            }
+            catch (Exception ex) { Toast("Couldn't save " + name + ": " + ex.Message, true); Reload(); return false; }
             Reload();
             Toast("Saved " + name);
             return true;
@@ -2636,11 +2734,13 @@ namespace RuneLiteSwapper
         {
             File.Delete(path);
             if (File.Exists(Paths.PrevOf(path))) File.Delete(Paths.PrevOf(path));
+            if (File.Exists(Paths.PrevOf(path) + ".swap")) File.Delete(Paths.PrevOf(path) + ".swap");
         }
 
         // Swaps an account's login with the one Capture replaced.
         async void RestorePrevious(AccountVM a)
         {
+            Paths.PrunePrevFiles();   // the app may have been open for longer than a previous login is kept
             var prev = Paths.PrevOf(a.Path);
             if (!File.Exists(prev)) { Dialogs.Info(win, "No previous login", "There's no earlier login kept for " + a.Name + ". One is kept each time Capture replaces it."); return; }
             if (!await Authorize(new[] { a }, "Restore")) return;
@@ -2652,8 +2752,20 @@ namespace RuneLiteSwapper
                 var cur = File.ReadAllBytes(a.Path);
                 var old = File.ReadAllBytes(prev);
                 DateTime curTime = File.GetLastWriteTime(a.Path), oldTime = File.GetLastWriteTime(prev);
-                Files.WriteAtomicBytes(a.Path, old);
-                Files.WriteAtomicBytes(prev, cur);
+                // Two files change, so the current login is put aside first: if the second write fails, the first is
+                // undone, and if even that fails the current login is still in the .swap file next to the previous one.
+                var spare = prev + ".swap";
+                Files.WriteAtomicBytes(spare, cur);
+                try { Files.WriteAtomicBytes(a.Path, old); }
+                catch { File.Delete(spare); throw; }   // nothing changed
+                try { Files.WriteAtomicBytes(prev, cur); }
+                catch (Exception ex)
+                {
+                    try { Files.WriteAtomicBytes(a.Path, cur); File.SetLastWriteTime(a.Path, curTime); File.Delete(spare); }
+                    catch { throw new Exception(ex.Message + ". The current login was kept in " + spare); }
+                    throw;
+                }
+                File.Delete(spare);
                 File.SetLastWriteTime(a.Path, oldTime);   // dates travel with the logins
                 File.SetLastWriteTime(prev, curTime);
                 File.SetCreationTime(prev, DateTime.Now);   // swapped out just now: its 14 days start again
@@ -2663,17 +2775,39 @@ namespace RuneLiteSwapper
             catch (Exception ex) { Toast("Couldn't restore: " + ex.Message, true); }
         }
 
-        // Copy the active file back over its saved copy if RuneLite refreshed the tokens.
+        // The saved account and the login this app last wrote into credentials.properties for it.
+        string stagedPath;
+        byte[] stagedLogin;
+
+        void Stage(AccountVM a)
+        {
+            var plain = Vault.Read(a.Path);
+            Files.WriteAtomicBytes(Paths.Active, plain);   // decrypt into the plain file RuneLite reads
+            stagedPath = a.Path;
+            stagedLogin = plain;
+        }
+
+        // Brings a changed credentials.properties back into its saved account, but never lets an older login win:
+        // - the client this app started refreshed the login it was given (the saved copy is still what was staged):
+        //   copied back as is;
+        // - a login written by someone else (e.g. the Jagex Launcher) that's newer than the saved copy: replaces it,
+        //   keeping the saved one as the previous login;
+        // - anything else, e.g. an older session left behind after a newer one was imported: left alone.
         void SyncActiveBack()
         {
             var active = Cred.TryActive();
             if (active == null) return;
             var activeBytes = File.ReadAllBytes(Paths.Active);
-            foreach (var a in items.Where(x => x.CharacterId == active.CharacterId))
+            if (stagedLogin != null && activeBytes.SequenceEqual(stagedLogin)) return;   // unchanged since this app wrote it
+            var activeTime = File.GetLastWriteTime(Paths.Active);
+            foreach (var a in items.Where(x => x.CharacterId == active.CharacterId).ToList())
             {
                 byte[] saved;
                 try { saved = Vault.Read(a.Path); } catch { continue; }
-                if (!saved.SequenceEqual(activeBytes)) Vault.Store(a.Path, activeBytes, Encrypt);
+                if (saved.SequenceEqual(activeBytes)) continue;
+                bool ours = stagedLogin != null && string.Equals(stagedPath, a.Path, StringComparison.OrdinalIgnoreCase) && saved.SequenceEqual(stagedLogin);
+                if (ours) { Vault.Store(a.Path, activeBytes, Encrypt); stagedLogin = activeBytes; }
+                else if (activeTime > File.GetLastWriteTime(a.Path)) Replace(a.Path, activeBytes);
             }
         }
 
@@ -2933,13 +3067,18 @@ namespace RuneLiteSwapper
         // added while it runs (double-click, Enter, context menu) are launched after the ones already in it.
         List<AccountVM> batch;
 
+        // Rows are rebuilt on every reload, so accounts are matched by their saved file, not by row.
+        static bool SameAccount(AccountVM x, AccountVM y) { return string.Equals(x.Path, y.Path, StringComparison.OrdinalIgnoreCase); }
+        bool InBatch(AccountVM a) { return batch != null && batch.Any(b => SameAccount(b, a)); }
+
         async void Queue(List<AccountVM> accts)
         {
             var ok = new List<AccountVM>();
             foreach (var a in accts)
             {
                 string why;
-                if (batch != null && batch.Contains(a)) { Toast(a.Name + " is already in this launch"); continue; }
+                if (InBatch(a)) { Toast(a.Name + " is already in this launch"); continue; }
+                if (ok.Any(o => SameAccount(o, a))) continue;
                 if (!Cred.IsValid(a.Path, out why)) { Toast("Can't launch " + a.Name + ": " + why, true); continue; }
                 ok.Add(a);
             }
@@ -2947,11 +3086,12 @@ namespace RuneLiteSwapper
             if (batch == null)
             {
                 // The launch finished while the passphrase was asked for: start these as a new one,
-                // as long as they're still accounts of the game being shown.
-                if (ok.All(items.Contains)) Launch(ok);
+                // as long as they're still accounts of the game being shown (as the rows shown now).
+                var now = ok.Select(o => items.FirstOrDefault(i => SameAccount(i, o))).ToList();
+                if (now.All(x => x != null)) Launch(now);
                 return;
             }
-            ok.RemoveAll(batch.Contains);
+            ok.RemoveAll(InBatch);
             if (ok.Count == 0) return;
             batch.AddRange(ok);
             Toast(ok.Count > 1 ? "Queued " + ok.Count + " accounts (" + batch.Count + " in this launch)"
@@ -2985,26 +3125,32 @@ namespace RuneLiteSwapper
                 if (r == 1 && !SaveCurrent()) return;
             }
 
+            // The launcher in use doesn't forward command-line arguments, but it does read "scale" and
+            // "clientArguments" from RuneLite's settings.json at startup. Each launch writes its options there;
+            // the user's own values are remembered and restored after the batch. Without a reliable copy of them
+            // nothing is launched, since they couldn't be put back.
+            object origScale = null;
+            bool hadScale;
+            List<string> origArgs;
+            try
+            {
+                var ls = ReadLauncherSettings();
+                hadScale = ls.TryGetValue("scale", out origScale);
+                origArgs = ClientArgs(ls);
+            }
+            catch (Exception ex) { Toast("Couldn't read RuneLite's launcher settings, so nothing was launched: " + ex.Message, true); return; }
+
             busy = true;
             batch = accts;
+            if (cts != null) cts.Dispose();
             cts = new CancellationTokenSource();
             var token = cts.Token;
             progressPanel.Visibility = Visibility.Visible;
             progress.Value = 0;
             UpdateLaunchButton();
             int launched = 0;
-            // The launcher in use doesn't forward command-line arguments, but it does read "scale" and
-            // "clientArguments" from RuneLite's settings.json at startup. Each launch writes its options there;
-            // the user's own values are remembered and restored after the batch.
-            object origScale = null;
-            bool hadScale = false;
-            List<string> origArgs = null;
-            try
-            {
-                var ls = ReadLauncherSettings();
-                if (ls != null) { hadScale = ls.TryGetValue("scale", out origScale); origArgs = ClientArgs(ls); }
-            }
-            catch { }
+            bool staged = false;            // a login was written to credentials.properties
+            bool settingsChanged = false;   // RuneLite's launcher settings were changed
             bool lastRead = true;   // has the most recently launched client read credentials.properties?
             try
             {
@@ -3023,10 +3169,12 @@ namespace RuneLiteSwapper
                     var opts = settings.Effective(a.CharacterId);
                     var worldNote = ApplyWorld(opts);
                     SyncActiveBack();
-                    Files.WriteAtomicBytes(Paths.Active, Vault.Read(a.Path));   // decrypt into the plain file RuneLite reads
+                    staged = true;
+                    Stage(a);
                     var before = new HashSet<IntPtr>(Win32.RuneLiteWindows().Keys);
-                    var args = ApplyLauncherOptions(opts, origArgs ?? new List<string>());
-                    StartRuneLite();
+                    settingsChanged = true;
+                    var args = ApplyLauncherOptions(opts, origArgs);
+                    StartRuneLite(a);
                     lastRead = false;
                     launched++;
                     RefreshActive();
@@ -3053,14 +3201,41 @@ namespace RuneLiteSwapper
                 batch = null;
                 progressPanel.Visibility = Visibility.Collapsed;
                 UpdateLaunchButton();
+                // Cleaned up whether or not a client started (e.g. the first start failed).
                 // Only clear once the last client has read the file; otherwise it might still need it.
-                if (launched > 0) RestoreLauncherSettings(hadScale, origScale, origArgs);
-                if (launched > 0 && settings.Wipe)
+                if (settingsChanged) RestoreLauncherSettings(hadScale, origScale, origArgs);
+                if (staged && settings.Wipe)
                 {
                     if (lastRead) ClearActive();
                     else Toast("credentials.properties was left in place because the last client hadn't loaded yet", true);
                 }
+                CloseIfPending();
             }
+        }
+
+        // Closing the window during a launch cancels it first, so the cleanup above still runs.
+        bool closeAfterLaunch;
+
+        void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            if (busy)
+            {
+                e.Cancel = true;
+                if (closeAfterLaunch) return;
+                if (!Dialogs.Confirm(win, "Stop the launch and close?",
+                    "A launch is in progress. It's cancelled first, so RuneLite's settings are put back and credentials.properties is cleared as usual.",
+                    "Stop and close", false)) return;
+                closeAfterLaunch = true;
+                if (cts != null) cts.Cancel();
+                progressSub.Text = "Stopping, then closing…";
+                return;
+            }
+            SavePlacement();
+        }
+
+        void CloseIfPending()
+        {
+            if (closeAfterLaunch && !busy) win.Dispatcher.BeginInvoke(new Action(() => win.Close()));
         }
 
         // Saves any refreshed tokens back into the encrypted copy, then removes the plain-text file.
@@ -3126,18 +3301,19 @@ namespace RuneLiteSwapper
 
         // Options are passed through RuneLite's settings.json (see ApplyLauncherOptions), not the command line:
         // the launcher in use doesn't forward arguments, and duplicates would break RuneLite's option parser.
-        void StartRuneLite()
+        void StartRuneLite(AccountVM a)
         {
             bool handled = false;
-            LocalStart(ref handled);
+            LocalStart(a, ref handled);
             if (handled) return;
             Process.Start(new ProcessStartInfo(Paths.LauncherExe) { UseShellExecute = false, WorkingDirectory = Paths.LauncherDir });
         }
 
         // Hooks for a local build's own additions. Without an implementation, the compiler removes these and their calls.
         partial void LocalInit();
-        partial void LocalStart(ref bool handled);                      // start the client some other way
+        partial void LocalStart(AccountVM a, ref bool handled);         // start the client some other way
         partial void LocalUpdate(Updater.Release r, ref bool handled);  // handle an available update instead of installing it
+        partial void LocalOptions(Window w, List<AccountVM> accounts, List<Action> onSave);   // extra per-account fields in the options dialog
         static string Quote(string a) { return a.IndexOf(' ') >= 0 ? "\"" + a + "\"" : a; }
 
         // ---------------- options dialogs
@@ -3147,7 +3323,7 @@ namespace RuneLiteSwapper
             var o = settings.Defaults.Clone();
             string unused;
             if (!EditOptions("Launch defaults", "Used for every account unless the account overrides it.",
-                             new List<LaunchOptions> { o }, null, true, null, out unused)) return;
+                             new List<LaunchOptions> { o }, null, null, true, null, out unused)) return;
             settings.Defaults = o;
             Persist();
             UpdateDefaultsText();
@@ -3163,7 +3339,7 @@ namespace RuneLiteSwapper
             string newName;
             var title = a.DisplayName.Length > 0 ? a.DisplayName : a.Name;
             if (!EditOptions(title, "Account settings. Blank launch options use the defaults.",
-                             new List<LaunchOptions> { o }, a, false, flag, out newName)) return;
+                             new List<LaunchOptions> { o }, new List<AccountVM> { a }, a, false, flag, out newName)) return;
             StoreOptions(a, o);
             if (flag.Value != a.IsSecure)
             {
@@ -3199,7 +3375,7 @@ namespace RuneLiteSwapper
             var targets = accts.Select(a => settings.For(a.CharacterId).Clone()).ToList();
             string unused;
             if (!EditOptions("Edit " + accts.Count + " accounts", string.Join(", ", accts.Select(a => a.Name)),
-                             targets, null, false, null, out unused)) return;
+                             targets, accts, null, false, null, out unused)) return;
             for (int i = 0; i < accts.Count; i++)
             {
                 StoreOptions(accts[i], targets[i]);
@@ -3225,7 +3401,7 @@ namespace RuneLiteSwapper
         //   isDefaults        -> the global defaults (targets has one item)
         //   nameFor != null   -> a single account, with its Name field shown
         //   targets.Count > 1 -> mass edit; fields whose values differ start as "Keep" and are left alone unless changed
-        bool EditOptions(string heading, string sub, List<LaunchOptions> targets, AccountVM nameFor, bool isDefaults, SecureFlag secureFlag, out string newName)
+        bool EditOptions(string heading, string sub, List<LaunchOptions> targets, List<AccountVM> accounts, AccountVM nameFor, bool isDefaults, SecureFlag secureFlag, out string newName)
         {
             const string Keep = "\u0001keep";
             bool bulk = targets.Count > 1;
@@ -3328,6 +3504,8 @@ namespace RuneLiteSwapper
 
             var err = Ui.Find<TextBlock>(w, "ErrorText");
             Action<string> fail = m => { err.Text = m; err.Visibility = Visibility.Visible; Ui.Announce(err); };
+            var localSave = new List<Action>();
+            if (accounts != null) LocalOptions(w, accounts, localSave);
             Ui.Find<Button>(w, "SaveBtn").Click += delegate
             {
                 if (nameFor != null)
@@ -3356,6 +3534,7 @@ namespace RuneLiteSwapper
                     if (!keepExtra) t.ExtraArgs = extra.Text.Trim().Length > 0 ? extra.Text.Trim() : null;
                 }
                 if (secureFlag != null) secureFlag.Value = secureBox.IsChecked == true;
+                foreach (var act in localSave) act();
                 w.DialogResult = true;
             };
             bool ok = w.ShowDialog() == true;
@@ -3387,7 +3566,7 @@ namespace RuneLiteSwapper
                 if (on) args.Add(Paths.CaptureArg);
                 s["clientArguments"] = args;
                 if (File.Exists(Paths.LauncherSettings)) File.Copy(Paths.LauncherSettings, Paths.LauncherSettings + ".bak", true);
-                File.WriteAllText(Paths.LauncherSettings, new JavaScriptSerializer().Serialize(s));
+                Files.WriteAtomic(Paths.LauncherSettings, new JavaScriptSerializer().Serialize(s));
                 if (on) { settings.CaptureSince = DateTime.Now.Ticks; if (!settings.Damaged) Persist(); }
                 Toast("Capture mode " + (on ? "on" : "off"));
                 RefreshRunning();   // shows/hides the "captured since Capture on" count
@@ -3418,7 +3597,7 @@ namespace RuneLiteSwapper
             foreach (var a in SplitArgs(o.ExtraArgs)) { args.Add(a); shown.Add(a); }
             s["clientArguments"] = args;
 
-            File.WriteAllText(Paths.LauncherSettings, new JavaScriptSerializer().Serialize(s));
+            Files.WriteAtomic(Paths.LauncherSettings, new JavaScriptSerializer().Serialize(s));
             return shown.Count > 0 ? string.Join(", ", shown) : "defaults";
         }
 
@@ -3436,7 +3615,7 @@ namespace RuneLiteSwapper
                     if (capture.IsChecked == true) restored.Add(Paths.CaptureArg);
                     s["clientArguments"] = restored;
                 }
-                File.WriteAllText(Paths.LauncherSettings, new JavaScriptSerializer().Serialize(s));
+                Files.WriteAtomic(Paths.LauncherSettings, new JavaScriptSerializer().Serialize(s));
             }
             catch (Exception ex) { Toast("Couldn't restore RuneLite's launcher settings: " + ex.Message, true); }
         }
@@ -3552,8 +3731,10 @@ namespace RuneLiteSwapper
                         if (string.Equals(p.MainModule.FileName, InstalledExe, StringComparison.OrdinalIgnoreCase)) { p.CloseMainWindow(); p.WaitForExit(5000); }
                     }
                     catch { }
+                    finally { p.Dispose(); }
                 }
-                File.Copy(CurrentExe, InstalledExe, true);
+                try { Files.Retry(delegate { File.Copy(CurrentExe, InstalledExe, true); }); }
+                catch (IOException) { throw new Exception("the installed copy is still running and didn't close. Close " + AppInfo.Name + " and try again"); }
             }
             // A desktop shortcut from before the rename is replaced by an AltDeck one, even on an update (--no-desktop).
             if (File.Exists(LegacyDesktopLink)) desktopShortcut = true;
@@ -3620,11 +3801,18 @@ namespace RuneLiteSwapper
                 try { if (Directory.Exists(Paths.Store)) Directory.Delete(Paths.Store, true); } catch { }
                 try { if (Directory.Exists(Paths.AppDir)) Directory.Delete(Paths.AppDir, true); } catch { }
             }
-            // The running exe can't delete itself; remove the folder once this process has exited.
+            var left = new List<string>();
+            if (removeData)
+                foreach (var d in new[] { Paths.Store, Paths.AppDir }) if (Directory.Exists(d)) left.Add(d);
+            if (!quiet)
+                MessageBox.Show(left.Count == 0 ? AppInfo.Name + " was uninstalled."
+                                : AppInfo.Name + " was uninstalled, but these couldn't be fully removed (close anything using them and delete them by hand):\n\n" + string.Join("\n", left),
+                    AppInfo.Name, MessageBoxButton.OK, left.Count == 0 ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            // The running exe can't delete itself: once this process has exited (right after this), the folder is
+            // removed, retrying for up to 30 s in case it takes longer to exit.
             if (Directory.Exists(InstallDir))
-                Process.Start(new ProcessStartInfo("cmd.exe", "/c timeout /t 2 /nobreak >nul & rmdir /s /q \"" + InstallDir + "\"")
-                { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden });
-            if (!quiet) MessageBox.Show(AppInfo.Name + " was uninstalled.", AppInfo.Name, MessageBoxButton.OK, MessageBoxImage.Information);
+                Process.Start(new ProcessStartInfo("cmd.exe", "/c for /l %i in (1,1,30) do @(timeout /t 1 /nobreak >nul & rmdir /s /q \"" + InstallDir + "\" 2>nul & if not exist \"" + InstallDir + "\" exit /b 0)")
+                { CreateNoWindow = true, UseShellExecute = false, WindowStyle = ProcessWindowStyle.Hidden }).Dispose();
         }
 
         static void Shortcut(string lnk, string target)
@@ -3698,7 +3886,7 @@ namespace RuneLiteSwapper
             int w = Array.FindIndex(args, x => string.Equals(x, "--wait", StringComparison.OrdinalIgnoreCase));
             int pid;
             if (w >= 0 && w + 1 < args.Length && int.TryParse(args[w + 1], out pid))
-                try { Process.GetProcessById(pid).WaitForExit(15000); } catch { }
+                try { using (var p = Process.GetProcessById(pid)) p.WaitForExit(15000); } catch { }
         }
 
         [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
