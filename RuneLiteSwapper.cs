@@ -817,15 +817,12 @@ namespace RuneLiteSwapper
 
     public class AccountVM : INotifyPropertyChanged
     {
-        static readonly string[] Palette = { "#6366F1", "#0EA5E9", "#10B981", "#F59E0B", "#EF4444", "#EC4899", "#8B5CF6", "#14B8A6", "#F97316", "#84CC16" };
-
         public string Path { get; set; }
         public string Name { get; set; }
         public string DisplayName { get; set; }
         public string CharacterId { get; set; }
         public DateTime Modified { get; set; }
 
-        public string Initial { get { return Name.Length > 0 ? Name.Substring(0, 1).ToUpperInvariant() : "?"; } }
         // When this login was saved or last recaptured (the file's timestamp; encrypting/decrypting keeps it).
         public string ModifiedText { get { return Fmt.When(Modified); } }
         public string ModifiedTip { get { return "Login saved " + Modified.ToString("dddd d MMMM yyyy, ") + Modified.ToString("t"); } }
@@ -842,7 +839,7 @@ namespace RuneLiteSwapper
         public bool IsFresh { get { return fresh; } set { if (fresh != value) { fresh = value; Notify("IsFresh"); } } }
         // Jagex rejected this saved login (401) the last time it was launched, and it hasn't been recaptured since.
         DateTime rejected;
-        public DateTime RejectedAt { get { return rejected; } set { if (rejected != value) { rejected = value; Notify("IsRejected"); Notify("RejectedTip"); } } }
+        public DateTime RejectedAt { get { return rejected; } set { if (rejected != value) { rejected = value; Notify("IsRejected"); Notify("RejectedTip"); Notify("AutomationName"); } } }
         public bool IsRejected { get { return rejected != DateTime.MinValue; } }
         public string RejectedTip
         {
@@ -854,20 +851,8 @@ namespace RuneLiteSwapper
             }
         }
 
-        public Brush AvatarBrush
-        {
-            get
-            {
-                int h = 0;
-                foreach (var ch in (CharacterId ?? Name)) h = (h * 31 + ch) & 0x7fffffff;
-                var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(Palette[h % Palette.Length]));
-                b.Freeze();
-                return b;
-            }
-        }
-
         string summary = "";
-        public string Summary { get { return summary; } set { summary = value; Notify("Summary"); Notify("Subtitle"); } }
+        public string Summary { get { return summary; } set { summary = value; Notify("Summary"); } }
 
         public string DisplayHint
         {
@@ -877,32 +862,36 @@ namespace RuneLiteSwapper
             }
         }
 
-        public string Subtitle
+        bool active;
+        public bool IsActive { get { return active; } set { if (active != value) { active = value; Notify("IsActive"); Notify("AutomationName"); } } }
+
+        // What a screen reader says for the row: the name plus the states the row's badges show.
+        public string AutomationName
         {
             get
             {
-                var parts = new List<string>();
-                if (!string.IsNullOrEmpty(DisplayName) && !string.Equals(DisplayName, Name, StringComparison.OrdinalIgnoreCase)) parts.Add(DisplayName);
-                if (!string.IsNullOrEmpty(summary)) parts.Add(summary);
-                return string.Join("  ·  ", parts);
+                var parts = new List<string> { Name };
+                if (DisplayHint.Length > 0) parts.Add(DisplayHint);
+                if (secure) parts.Add("requires authentication");
+                if (running > 0) parts.Add(running > 1 ? "running " + running + " times" : "running");
+                if (IsRejected) parts.Add("login rejected");
+                if (active) parts.Add("in credentials file");
+                return string.Join(", ", parts);
             }
         }
-
-        bool active;
-        public bool IsActive { get { return active; } set { if (active != value) { active = value; Notify("IsActive"); } } }
 
         // Number of open RuneLite windows titled with this account's character name.
         int running;
         public int RunningCount
         {
             get { return running; }
-            set { if (running != value) { running = value; Notify("RunningCount"); Notify("IsRunning"); Notify("RunningText"); } }
+            set { if (running != value) { running = value; Notify("RunningCount"); Notify("IsRunning"); Notify("RunningText"); Notify("AutomationName"); } }
         }
         public bool IsRunning { get { return running > 0; } }
         public string RunningText { get { return running > 1 ? "Running ×" + running : "Running"; } }
 
         bool secure;
-        public bool IsSecure { get { return secure; } set { if (secure != value) { secure = value; Notify("IsSecure"); } } }
+        public bool IsSecure { get { return secure; } set { if (secure != value) { secure = value; Notify("IsSecure"); Notify("AutomationName"); } } }
 
         // Stable key for the saved list order.
         public string Key { get { return !string.IsNullOrEmpty(CharacterId) ? CharacterId : "file:" + Name; } }
@@ -1179,25 +1168,98 @@ namespace RuneLiteSwapper
         {
             new[] { "Bg", "#18140F" }, new[] { "Surface", "#221C15" }, new[] { "Surface2", "#2D251C" }, new[] { "SurfaceHover", "#29221A" },
             new[] { "Line", "#3B3126" }, new[] { "Accent", "#E3A93F" }, new[] { "AccentSoft", "#1AE3A93F" }, new[] { "AccentText", "#1C1307" },
+            new[] { "Muted", "#B8AC97" }, new[] { "Muted2", "#A09480" },
         };
         static readonly string[][] Rs3Pal =
         {
             new[] { "Bg", "#12161B" }, new[] { "Surface", "#1A2028" }, new[] { "Surface2", "#232B35" }, new[] { "SurfaceHover", "#202832" },
             new[] { "Line", "#2E3845" }, new[] { "Accent", "#4FC3C7" }, new[] { "AccentSoft", "#1A4FC3C7" }, new[] { "AccentText", "#061A1B" },
+            new[] { "Muted", "#A7B2BF" }, new[] { "Muted2", "#8D9AA9" },
         };
 
-        public static Color Bg { get { return Parse((Rs3 ? Rs3Pal : OsrsPal)[0][1]); } }
+        // Shared by both games (Styles.xaml holds the same values); set on every Apply so that leaving
+        // High Contrast puts them back.
+        static readonly string[][] CommonPal =
+        {
+            new[] { "Text", "#F4F4F5" }, new[] { "Danger", "#F87171" }, new[] { "DangerFill", "#C42B2B" }, new[] { "DangerText", "#FFFFFF" },
+            new[] { "DangerSoft", "#26EF4444" }, new[] { "Success", "#4ADE80" }, new[] { "SuccessSoft", "#2622C55E" },
+            new[] { "Thumb", "#33FFFFFF" }, new[] { "ThumbHover", "#66FFFFFF" },
+        };
+
+        // Windows High Contrast: every token maps to one of the user's chosen system colours, so the app
+        // follows their theme instead of its own dark palette. Selection and actions use Highlight;
+        // states keep their text labels ("Running", "Login rejected"), so nothing relies on hue alone.
+        public static bool High { get { return SystemParameters.HighContrast; } }
+        static Color HighColor(string key)
+        {
+            switch (key)
+            {
+                case "Accent": case "DangerFill": return SystemColors.HighlightColor;
+                case "AccentText": case "DangerText": return SystemColors.HighlightTextColor;
+                case "Line": case "Text": case "Muted": case "Muted2": case "Danger": case "Success": case "Thumb": case "ThumbHover":
+                    return SystemColors.WindowTextColor;
+                default: return SystemColors.WindowColor;   // backgrounds and soft tints
+            }
+        }
+
+        public static Color Bg { get { return High ? SystemColors.WindowColor : Parse((Rs3 ? Rs3Pal : OsrsPal)[0][1]); } }
         static Color Parse(string s) { return (Color)ColorConverter.ConvertFromString(s); }
 
         public static void Apply(Window w)
         {
-            foreach (var kv in Rs3 ? Rs3Pal : OsrsPal)
+            foreach (var kv in CommonPal.Concat(Rs3 ? Rs3Pal : OsrsPal))
             {
-                var b = new SolidColorBrush(Parse(kv[1]));
+                var b = new SolidColorBrush(High ? HighColor(kv[0]) : Parse(kv[1]));
                 b.Freeze();
                 w.Resources[kv[0]] = b;
             }
+            GameTabs(w);
             Ui.Caption(w);
+        }
+
+        // The game banners draw their own wordmark colours; in High Contrast they switch to system colours
+        // too, and get their colours back when it's turned off.
+        static readonly Dictionary<DependencyObject, Tuple<DependencyProperty, object>[]> tabColours =
+            new Dictionary<DependencyObject, Tuple<DependencyProperty, object>[]>();
+        static void GameTabs(Window w)
+        {
+            foreach (var name in new[] { "OsrsTab", "Rs3Tab" })
+            {
+                var tab = w.FindName(name) as ContentControl;
+                if (tab == null) continue;
+                var parts = new List<DependencyObject> { tab };
+                Walk(tab.Content as DependencyObject, parts);
+                foreach (var d in parts)
+                {
+                    var prop = d is Control ? Control.BackgroundProperty : d is Border ? Border.BackgroundProperty : d is TextBlock ? TextBlock.ForegroundProperty : null;
+                    if (prop == null) continue;
+                    if (High)
+                    {
+                        if (!tabColours.ContainsKey(d))
+                        {
+                            var saved = new List<Tuple<DependencyProperty, object>> { Tuple.Create(prop, d.ReadLocalValue(prop)) };
+                            if (d is Control) saved.Add(Tuple.Create(Control.BorderBrushProperty, d.ReadLocalValue(Control.BorderBrushProperty)));
+                            tabColours[d] = saved.ToArray();
+                        }
+                        ((FrameworkElement)d).SetResourceReference(prop, d is TextBlock ? "Text" : "Bg");
+                        if (d is Control) ((FrameworkElement)d).SetResourceReference(Control.BorderBrushProperty, "Text");
+                    }
+                    else
+                    {
+                        Tuple<DependencyProperty, object>[] saved;
+                        if (!tabColours.TryGetValue(d, out saved)) continue;
+                        foreach (var t in saved)
+                            if (t.Item2 == DependencyProperty.UnsetValue) d.ClearValue(t.Item1); else d.SetValue(t.Item1, t.Item2);
+                        tabColours.Remove(d);
+                    }
+                }
+            }
+        }
+        static void Walk(DependencyObject d, List<DependencyObject> into)
+        {
+            if (d == null) return;
+            into.Add(d);
+            foreach (var c in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>()) Walk(c, into);
         }
     }
 
@@ -1232,6 +1294,7 @@ namespace RuneLiteSwapper
             }
             w.Icon = icon;
             Theme.Apply(w);
+            ApplyTextScale(w, TextScale);
             w.SourceInitialized += delegate { DarkChrome(w); };
             return w;
         }
@@ -1255,6 +1318,53 @@ namespace RuneLiteSwapper
         }
 
         public static T Find<T>(Window w, string name) where T : class { return w.FindName(name) as T; }
+
+        // Windows Settings > Accessibility > Text size (100-225%). WPF on .NET Framework ignores it, so each
+        // window scales itself: its content, menus, tooltips and dropdowns use the "TextScale" transform.
+        public static double TextScale
+        {
+            get
+            {
+                try
+                {
+                    using (var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Accessibility"))
+                    {
+                        var v = k == null ? null : k.GetValue("TextScaleFactor");
+                        int pct = v is int ? (int)v : 100;
+                        return Math.Max(1.0, Math.Min(2.25, pct / 100.0));
+                    }
+                }
+                catch { return 1.0; }
+            }
+        }
+
+        public static void ApplyTextScale(Window w, double s)
+        {
+            var o = w.Resources["TextScaleValue"];
+            double old = o is double ? (double)o : 1.0;
+            var t = new ScaleTransform(s, s);
+            t.Freeze();
+            w.Resources["TextScale"] = t;
+            w.Resources["TextScaleValue"] = s;
+            if (Math.Abs(old - s) < 0.001) return;
+            // The window grows with its content, so text gets bigger rather than wrapping into a narrow column.
+            double f = s / old;
+            w.MinWidth *= f;
+            if (!double.IsNaN(w.Width)) w.Width *= f;
+            if (w.SizeToContent == SizeToContent.Manual && !double.IsNaN(w.Height)) w.Height *= f;
+        }
+
+        // Tells Narrator a live region (AutomationProperties.LiveSetting) has new text.
+        public static void Announce(UIElement e)
+        {
+            try
+            {
+                var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.FromElement(e)
+                           ?? System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(e);
+                if (peer != null) peer.RaiseAutomationEvent(System.Windows.Automation.Peers.AutomationEvents.LiveRegionChanged);
+            }
+            catch { }
+        }
     }
 
     static class Dialogs
@@ -1334,7 +1444,7 @@ namespace RuneLiteSwapper
                 if (p1.Password.Length == 0) e = "Enter a passphrase.";
                 else if (confirm && p1.Password != p2.Password) e = "The two passphrases don't match.";
                 else if (validate != null) e = validate(p1.Password);
-                if (e != null) { err.Text = e; err.Visibility = Visibility.Visible; p1.SelectAll(); p1.Focus(); return; }
+                if (e != null) { err.Text = e; err.Visibility = Visibility.Visible; Ui.Announce(err); p1.SelectAll(); p1.Focus(); return; }
                 result = p1.Password;
                 w.Close();
             };
@@ -1757,6 +1867,19 @@ namespace RuneLiteSwapper
             osrsTab.Checked += delegate { SetGame(false); };
             rs3Tab.Checked += delegate { SetGame(true); };
             ApplyGame();
+            // Changing Windows' Text size resizes every open window straight away.
+            Microsoft.Win32.SystemEvents.UserPreferenceChanged += (s, e) =>
+                win.Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    var scale = Ui.TextScale;
+                    foreach (Window w in Application.Current.Windows) Ui.ApplyTextScale(w, scale);
+                }));
+            // Turning Windows High Contrast on or off recolours every open window straight away.
+            SystemParameters.StaticPropertyChanged += (s, e) =>
+            {
+                if (e.PropertyName != "HighContrast") return;
+                win.Dispatcher.BeginInvoke(new Action(() => { foreach (Window w in Application.Current.Windows) Theme.Apply(w); }));
+            };
         }
 
         void SetGame(bool rs3)
@@ -2003,14 +2126,14 @@ namespace RuneLiteSwapper
             if (active == null)
             {
                 activeText.Text = settings.Wipe ? "credentials.properties is clear (cleared after launch)" : "No active credentials.properties";
-                activeDot.Fill = (Brush)win.FindResource("Muted2");
+                activeDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "Muted2");
             }
             else
             {
                 bool saved = items.Any(a => a.CharacterId == active.CharacterId);
                 var name = active.DisplayName.Length > 0 ? active.DisplayName : "unnamed character";
                 activeText.Text = "In credentials file: " + name + (saved ? "" : "  ·  not saved yet");
-                activeDot.Fill = (Brush)win.FindResource(saved ? "Success" : "Accent");
+                activeDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, saved ? "Success" : "Accent");
             }
             RefreshPlainWarning(active);
         }
@@ -3204,7 +3327,7 @@ namespace RuneLiteSwapper
             };
 
             var err = Ui.Find<TextBlock>(w, "ErrorText");
-            Action<string> fail = m => { err.Text = m; err.Visibility = Visibility.Visible; };
+            Action<string> fail = m => { err.Text = m; err.Visibility = Visibility.Visible; Ui.Announce(err); };
             Ui.Find<Button>(w, "SaveBtn").Click += delegate
             {
                 if (nameFor != null)
@@ -3372,11 +3495,13 @@ namespace RuneLiteSwapper
         void Toast(string text, bool error = false, bool success = false)
         {
             statusText.Text = text;
-            statusText.Foreground = (Brush)win.FindResource(error ? "Danger" : success ? "Success" : "Muted");
+            statusText.SetResourceReference(TextBlock.ForegroundProperty, error ? "Danger" : success ? "Success" : "Muted");
             statusText.ToolTip = text;
+            Ui.Announce(statusText);
             if (statusTimer == null) return;   // called during startup, before the timer exists
             statusTimer.Stop();
-            statusTimer.Interval = TimeSpan.FromSeconds(error || success ? 10 : 6);
+            if (error) return;   // errors stay until the next message, so one isn't missed by looking away
+            statusTimer.Interval = TimeSpan.FromSeconds(success ? 10 : 6);
             statusTimer.Start();
         }
 
@@ -3526,6 +3651,11 @@ namespace RuneLiteSwapper
         [STAThread]
         static void Main(string[] args)
         {
+            // This exe has no TargetFramework attribute, so .NET runs WPF with its pre-4.8 accessibility
+            // behaviour (no live regions, no Narrator announcements) unless these are cleared before WPF starts.
+            AppContext.SetSwitch("Switch.UseLegacyAccessibilityFeatures", false);
+            AppContext.SetSwitch("Switch.UseLegacyAccessibilityFeatures.2", false);
+            AppContext.SetSwitch("Switch.UseLegacyAccessibilityFeatures.3", false);
             // Command line: --uninstall [--quiet], --install [--no-desktop] [--relaunch] [--wait <pid>]
             // (used by Settings > Apps, scripts, and the updater, which waits for the old copy to exit first)
             var a = new HashSet<string>(args, StringComparer.OrdinalIgnoreCase);
