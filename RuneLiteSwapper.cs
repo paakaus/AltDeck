@@ -689,6 +689,12 @@ namespace RuneLiteSwapper
         public Dictionary<string, LaunchOptions> Accounts { get; set; }
         // User-defined list order: account keys (character id, or file name if there's none).
         public List<string> Order { get; set; }
+        // How the list is sorted: null = the user's own order (Order, arranged by dragging); "name" = A–Z;
+        // "rules" = SortRules first, in their order, then everyone else A–Z.
+        public string SortMode { get; set; }
+        // Priority rules: account names, top first. * matches anything ("alt *"); a lone * is where
+        // accounts no other rule matches go (otherwise they go last).
+        public List<string> SortRules { get; set; }
         // Account keys marked "Require authentication" (Windows Hello / passphrase before use).
         public List<string> Secure { get; set; }
         // Fallback passphrase (only used when Windows Hello isn't available): PBKDF2-SHA256.
@@ -719,30 +725,53 @@ namespace RuneLiteSwapper
         [ScriptIgnore] public bool Damaged { get; set; }
         public static string DamagedCopy { get { return Paths.AppSettings + ".damaged"; } }
 
+        // A copy of the last settings file that loaded fine, taken at startup before anything is saved.
+        public static string BackupCopy { get { return Paths.AppSettings + ".bak"; } }
+        static string OldCopy { get { return Paths.AppSettings + ".old"; } }
+
+        static AppSettings Parse(string path)
+        {
+            try { return new JavaScriptSerializer().Deserialize<AppSettings>(File.ReadAllText(path)); }
+            catch { return null; }
+        }
+
         public static AppSettings Load()
         {
             AppSettings s = null;
-            var tmp = Paths.AppSettings + Files.TmpExt;
-            try
+            var path = Paths.AppSettings;
+            bool exists = File.Exists(path);
+            if (exists) s = Parse(path);
+            if (s != null)
             {
-                // A save interrupted between removing the old file and moving the new one in leaves only the temp copy.
-                if (!File.Exists(Paths.AppSettings) && File.Exists(tmp)) File.Move(tmp, Paths.AppSettings);
+                try { File.Copy(path, BackupCopy, true); } catch { }
             }
-            catch { }
-            if (File.Exists(Paths.AppSettings))
+            else
             {
-                try { s = new JavaScriptSerializer().Deserialize<AppSettings>(File.ReadAllText(Paths.AppSettings)); }
-                catch { s = null; }
-                if (s == null)
+                // Missing or unreadable: recover from the newest complete copy a save leaves behind
+                // (the new contents, the old file set aside mid-save, or the startup backup), never start empty
+                // while one of them can be read.
+                foreach (var c in new[] { path + Files.TmpExt, OldCopy, BackupCopy })
+                {
+                    if (!File.Exists(c)) continue;
+                    s = Parse(c);
+                    if (s == null) continue;
+                    try { if (exists && !File.Exists(DamagedCopy)) File.Copy(path, DamagedCopy); } catch { }
+                    try { File.Copy(c, path, true); } catch { }
+                    break;
+                }
+                if (s == null && exists)
                 {
                     s = new AppSettings { Damaged = true };
-                    try { if (!File.Exists(DamagedCopy)) File.Copy(Paths.AppSettings, DamagedCopy); } catch { }
+                    try { if (!File.Exists(DamagedCopy)) File.Copy(path, DamagedCopy); } catch { }
                 }
             }
             if (s == null) s = new AppSettings();
             if (s.Defaults == null) s.Defaults = new LaunchOptions();
             if (s.Accounts == null) s.Accounts = new Dictionary<string, LaunchOptions>();
             if (s.Order == null) s.Order = new List<string>();
+            if (s.SortRules == null) s.SortRules = new List<string>();
+            s.SortRules.RemoveAll(string.IsNullOrWhiteSpace);
+            if (s.SortMode != ListSort.Name && s.SortMode != ListSort.Rules) s.SortMode = null;
             if (s.Secure == null) s.Secure = new List<string>();
             if (s.Rejected == null) s.Rejected = new Dictionary<string, long>();
             // A hand-edited or damaged file can still be valid JSON: drop entries that would crash later.
@@ -770,14 +799,23 @@ namespace RuneLiteSwapper
                 catch { }
                 if (!efs) { Files.WriteAtomic(Paths.AppSettings, json); return null; }
 
-                // Delete + move keeps EFS encryption. The temp file is always written fresh and completely before the
-                // old file is removed; a leftover from an earlier failed save is never reused. If this is interrupted
-                // between the delete and the move, Load() recovers from the temp file.
-                var tmp = Paths.AppSettings + Files.TmpExt;
+                // Moves instead of File.Replace keep EFS encryption. The new contents are written completely first, and
+                // the old file is only set aside (not deleted) until the new one is in place, so there's always a
+                // complete copy on disk: if a move fails the old file goes back, and if the app stops halfway Load()
+                // recovers from whichever copy is there.
+                var path = Paths.AppSettings;
+                var tmp = path + Files.TmpExt;
                 try { File.WriteAllText(tmp, json); }
                 catch { try { File.Delete(tmp); } catch { } throw; }
-                File.Delete(Paths.AppSettings);
-                File.Move(tmp, Paths.AppSettings);
+                Files.Retry(delegate { if (File.Exists(OldCopy)) File.Delete(OldCopy); File.Move(path, OldCopy); });
+                try { Files.Retry(delegate { File.Move(tmp, path); }); }
+                catch
+                {
+                    try { File.Move(OldCopy, path); } catch { }
+                    try { File.Delete(tmp); } catch { }
+                    throw;
+                }
+                try { File.Delete(OldCopy); } catch { }
                 return null;
             }
             catch (Exception ex) { return ex.Message; }
@@ -799,6 +837,86 @@ namespace RuneLiteSwapper
             e.Scale = !LaunchOptions.Blank(a.Scale) ? a.Scale : Defaults.Scale;
             e.ExtraArgs = ((Defaults.ExtraArgs ?? "") + " " + (a.ExtraArgs ?? "")).Trim();
             return e;
+        }
+    }
+
+    // ------------------------------------------------------------------ list sorting
+
+    static class ListSort
+    {
+        public const string Name = "name", Rules = "rules";
+
+        // "alt 2" before "alt 10": runs of digits compare as numbers, the rest case-insensitively.
+        public static readonly IComparer<string> Natural = new NaturalComparer();
+
+        class NaturalComparer : IComparer<string>
+        {
+            public int Compare(string a, string b)
+            {
+                a = a ?? ""; b = b ?? "";
+                int i = 0, j = 0;
+                while (i < a.Length && j < b.Length)
+                {
+                    if (char.IsDigit(a[i]) && char.IsDigit(b[j]))
+                    {
+                        int si = i, sj = j;
+                        while (i < a.Length && char.IsDigit(a[i])) i++;
+                        while (j < b.Length && char.IsDigit(b[j])) j++;
+                        var na = a.Substring(si, i - si).TrimStart('0');
+                        var nb = b.Substring(sj, j - sj).TrimStart('0');
+                        int c = na.Length != nb.Length ? na.Length.CompareTo(nb.Length) : string.CompareOrdinal(na, nb);
+                        if (c != 0) return c;
+                    }
+                    else
+                    {
+                        int c = char.ToUpperInvariant(a[i]).CompareTo(char.ToUpperInvariant(b[j]));
+                        if (c != 0) return c;
+                        i++; j++;
+                    }
+                }
+                int r = (a.Length - i).CompareTo(b.Length - j);
+                return r != 0 ? r : string.Compare(a, b, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        // Rules from the editor: one per line or separated by commas.
+        public static List<string> Parse(string text)
+        {
+            return (text ?? "").Split(new[] { ',', ';', '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(r => System.Text.RegularExpressions.Regex.Replace(r.Trim(), @"\s+", " "))
+                .Where(r => r.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        // Spaces, dashes and underscores are ignored on both sides, so "alt *" also matches "alt2" and "Alt_3".
+        static string Squash(string s) { return System.Text.RegularExpressions.Regex.Replace(s ?? "", @"[\s\-_]+", ""); }
+
+        static System.Text.RegularExpressions.Regex Pattern(string rule)
+        {
+            var rx = "^" + System.Text.RegularExpressions.Regex.Escape(Squash(rule)).Replace(@"\*", ".*").Replace(@"\?", ".") + "$";
+            return new System.Text.RegularExpressions.Regex(rx, System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        }
+
+        // Matched against the account's name and its character's display name.
+        public static bool Matches(string rule, string name, string display)
+        {
+            var p = Pattern(rule);
+            return p.IsMatch(Squash(name)) || (!string.IsNullOrEmpty(display) && p.IsMatch(Squash(display)));
+        }
+
+        // Each account goes to the first rule that matches it (a lone * last of all); A–Z within a rule.
+        public static List<T> Apply<T>(IEnumerable<T> items, List<string> rules, Func<T, string> name, Func<T, string> display)
+        {
+            var pats = rules.Select(r => r == "*" ? null : Pattern(r)).ToList();
+            int rest = rules.IndexOf("*");
+            if (rest < 0) rest = rules.Count;
+            Func<T, int> rank = x =>
+            {
+                string n = Squash(name(x)), d = Squash(display(x));
+                for (int i = 0; i < pats.Count; i++)
+                    if (pats[i] != null && (pats[i].IsMatch(n) || (d.Length > 0 && pats[i].IsMatch(d)))) return i;
+                return rest;
+            };
+            return items.Select(x => new { x, r = rank(x) }).OrderBy(t => t.r).ThenBy(t => name(t.x), Natural).Select(t => t.x).ToList();
         }
     }
 
@@ -1610,6 +1728,10 @@ namespace RuneLiteSwapper
             updateTimer.Tick += delegate { updateTimer.Stop(); CheckQuietly(); };
             updateTimer.Start();
             Ui.Find<Button>(win, "SelectAllBtn").Click += delegate { list.SelectAll(); };
+            sortBtn = Ui.Find<Button>(win, "SortBtn");
+            sortText = Ui.Find<TextBlock>(win, "SortText");
+            sortBtn.Click += delegate { ShowSortMenu(); };
+            UpdateSortButton();
             Ui.Find<Button>(win, "ClearBtn").Click += delegate { list.UnselectAll(); };
             Ui.Find<Button>(win, "CancelBtn").Click += delegate { if (cts != null) cts.Cancel(); };
             Ui.Find<Button>(win, "DefaultsBtn").Click += delegate { EditDefaults(); };
@@ -2127,12 +2249,7 @@ namespace RuneLiteSwapper
                     }
                 if (migrated > 0) Toast("Encrypted " + migrated + " saved account file" + (migrated == 1 ? "" : "s"));
                 if (unreadable > 0) Toast(unreadable + " saved file" + (unreadable == 1 ? " is" : "s are") + " unreadable (encrypted under another Windows user/PC?)", true);
-                // Saved order first; accounts not in it yet go to the end, alphabetically.
-                var rank = new Dictionary<string, int>();
-                for (int i = 0; i < settings.Order.Count; i++) if (!rank.ContainsKey(settings.Order[i])) rank[settings.Order[i]] = i;
-                var sorted = items
-                    .OrderBy(a => { int r; return rank.TryGetValue(a.Key, out r) ? r : int.MaxValue; })
-                    .ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                var sorted = Sorted(items);
                 items.Clear();
                 foreach (var a in sorted) { a.Summary = AccountSummary(a); items.Add(a); }
 
@@ -2344,10 +2461,149 @@ namespace RuneLiteSwapper
             SaveOrder();
         }
 
+        // A row moved by hand: that's the user's own order now, so a sort mode that would undo it is turned off.
         void SaveOrder()
         {
             settings.Order = items.Select(x => x.Key).Distinct().ToList();
+            if (settings.SortMode != null)
+            {
+                settings.SortMode = null;
+                UpdateSortButton();
+                Toast("Sorting is off: the list keeps the order you arranged");
+            }
             Persist();
+        }
+
+        // The list order for the current sort mode.
+        List<AccountVM> Sorted(IEnumerable<AccountVM> accts)
+        {
+            if (settings.SortMode == ListSort.Name) return accts.OrderBy(a => a.Name, ListSort.Natural).ToList();
+            if (settings.SortMode == ListSort.Rules) return ListSort.Apply(accts, settings.SortRules, a => a.Name, a => a.DisplayName);
+            // Saved order first; accounts not in it yet go to the end, alphabetically.
+            var rank = new Dictionary<string, int>();
+            for (int i = 0; i < settings.Order.Count; i++) if (!rank.ContainsKey(settings.Order[i])) rank[settings.Order[i]] = i;
+            return accts
+                .OrderBy(a => { int r; return rank.TryGetValue(a.Key, out r) ? r : int.MaxValue; })
+                .ThenBy(a => a.Name, ListSort.Natural).ToList();
+        }
+
+        // ---------------- sort menu
+
+        Button sortBtn;
+        TextBlock sortText;
+
+        void UpdateSortButton()
+        {
+            if (sortText == null) return;
+            var label = settings.SortMode == ListSort.Name ? "A–Z" : settings.SortMode == ListSort.Rules ? "Priority" : "Custom";
+            sortText.Text = label;
+            System.Windows.Automation.AutomationProperties.SetName(sortBtn, "Sort: " + (settings.SortMode == ListSort.Name ? "name" : settings.SortMode == ListSort.Rules ? "priority rules" : "your own order"));
+        }
+
+        void ShowSortMenu()
+        {
+            var cm = new ContextMenu { Style = (Style)win.FindResource(typeof(ContextMenu)), PlacementTarget = sortBtn,
+                                       Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+            Action<string, string, bool, Action> add = (header, hint, on, act) =>
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal };
+                row.Children.Add(new TextBlock { Text = "\uE73E", FontFamily = (FontFamily)win.FindResource("Icons"), FontSize = 11,
+                                                 Width = 20, VerticalAlignment = VerticalAlignment.Center, Opacity = on ? 1 : 0 });
+                var text = new StackPanel();
+                text.Children.Add(new TextBlock { Text = header });
+                if (hint != null)
+                {
+                    var h = new TextBlock { Text = hint, FontSize = 11.5, Margin = new Thickness(0, 1, 0, 0) };
+                    h.SetResourceReference(TextBlock.ForegroundProperty, "Muted2");
+                    text.Children.Add(h);
+                }
+                row.Children.Add(text);
+                var mi = new MenuItem { Header = row, Style = (Style)win.FindResource(typeof(MenuItem)) };
+                System.Windows.Automation.AutomationProperties.SetName(mi, header + (on ? " (current)" : ""));
+                mi.Click += delegate { act(); };
+                cm.Items.Add(mi);
+            };
+            var mode = settings.SortMode;
+            add("Your own order", "Drag rows to arrange them", mode == null, () => SetSortMode(null));
+            add("Name (A–Z)", "Numbers count as numbers: alt 2 before alt 10", mode == ListSort.Name, () => SetSortMode(ListSort.Name));
+            add("Priority rules", settings.SortRules.Count > 0 ? string.Join(", ", settings.SortRules.Take(4)) + (settings.SortRules.Count > 4 ? ", …" : "") : "Pick who goes first",
+                mode == ListSort.Rules, () => { if (settings.SortRules.Count == 0) EditSortRules(); else SetSortMode(ListSort.Rules); });
+            cm.Items.Add(new Separator { Style = (Style)win.FindResource("MenuSeparator") });
+            add("Edit priority rules…", null, false, () => EditSortRules());
+            cm.IsOpen = true;
+        }
+
+        void SetSortMode(string mode)
+        {
+            if (settings.SortMode == mode) return;
+            settings.SortMode = mode;
+            Persist();
+            Reload();
+            UpdateSortButton();
+            Toast(mode == ListSort.Name ? "Sorted by name" : mode == ListSort.Rules ? "Sorted by your priority rules" : "Back to your own order");
+        }
+
+        void EditSortRules()
+        {
+            var w = Ui.Load("Dialog.xaml");
+            w.Owner = win;
+            w.Title = win.Title;
+            Ui.Find<TextBlock>(w, "Heading").Text = "Priority rules";
+            Ui.Find<TextBlock>(w, "Message").Text =
+                "Accounts are listed in this order, top first, and everyone else after them A–Z. One per line, or separated by commas.\n" +
+                "* matches anything: alt * covers alt 1, alt2, alt main… (spaces and dashes don't matter). A line with just * puts everyone else there instead of last.";
+            var box = Ui.Find<TextBox>(w, "Input");
+            box.Visibility = Visibility.Visible;
+            box.AcceptsReturn = true;
+            box.TextWrapping = TextWrapping.Wrap;
+            box.MinHeight = 120;
+            box.MaxHeight = 240;
+            box.VerticalContentAlignment = VerticalAlignment.Top;
+            box.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            System.Windows.Automation.AutomationProperties.SetName(box, "Priority rules");
+            box.Text = string.Join(Environment.NewLine, settings.SortRules);
+            w.Loaded += delegate { box.Focus(); box.CaretIndex = box.Text.Length; };
+
+            // Live preview of the order the rules give, and rules that match no account.
+            var preview = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 10, 0, 0) };
+            preview.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
+            var panel = (Panel)box.Parent;
+            panel.Children.Insert(panel.Children.IndexOf(box) + 1, preview);
+            var all = items.ToList();
+            TextChangedEventHandler update = delegate
+            {
+                var rules = ListSort.Parse(box.Text);
+                var order = ListSort.Apply(all, rules, a => a.Name, a => a.DisplayName).Select(a => a.Name).ToList();
+                var none = rules.Where(r => r != "*" && !all.Any(a => ListSort.Matches(r, a.Name, a.DisplayName))).ToList();
+                preview.Text = (order.Count == 0 ? "No accounts yet." :
+                               "Order: " + string.Join(", ", order.Take(8)) + (order.Count > 8 ? ", … (" + order.Count + " in all)" : "")) +
+                               (none.Count > 0 ? "\nNo account matches: " + string.Join(", ", none) : "");
+            };
+            box.TextChanged += update;
+            update(null, null);
+
+            var ok = Ui.Find<Button>(w, "Primary");
+            ok.Content = "Sort by these";
+            bool saved = false;
+            ok.Click += delegate { saved = true; w.Close(); };
+            w.ShowDialog();
+            if (!saved) return;
+
+            settings.SortRules = ListSort.Parse(box.Text);
+            if (settings.SortRules.Count == 0)
+            {
+                bool wasRules = settings.SortMode == ListSort.Rules;
+                if (wasRules) settings.SortMode = null;
+                Persist();
+                if (wasRules) { Reload(); UpdateSortButton(); }
+                Toast("Priority rules cleared");
+                return;
+            }
+            settings.SortMode = ListSort.Rules;
+            Persist();
+            Reload();
+            UpdateSortButton();
+            Toast("Sorted by your priority rules");
         }
 
         // Drag starts only from the grip handle, so a plain click on a row still toggles selection.

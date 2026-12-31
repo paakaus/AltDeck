@@ -121,6 +121,13 @@
             <TextBlock x:Name="SelText" Grid.Row="1" Foreground="{DynamicResource Muted}" FontSize="12" VerticalAlignment="Center"
                        Margin="2,6,8,0" TextWrapping="Wrap"/>
             <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal" Margin="0,4,0,0" VerticalAlignment="Center">
+                <Button x:Name="SortBtn" Style="{StaticResource GhostButton}" Padding="7,4" FontSize="12" Margin="0,0,4,0"
+                        ToolTip="Sort: your own order, by name, or by priority rules">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="&#xE8CB;" FontFamily="{StaticResource Icons}" FontSize="11" VerticalAlignment="Center" Margin="0,1,5,0"/>
+                        <TextBlock x:Name="SortText" Text="Custom" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
                 <Button x:Name="SelectAllBtn" Style="{StaticResource GhostButton}" Content="All" Padding="7,4" FontSize="12" ToolTip="Select all"/>
                 <Button x:Name="ClearBtn" Style="{StaticResource GhostButton}" Content="None" Padding="7,4" FontSize="12" ToolTip="Clear selection"/>
             </StackPanel>
